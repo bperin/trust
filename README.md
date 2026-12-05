@@ -10,6 +10,8 @@
 The product boundary for the `trust`, `auth`, and `chain` modules is defined in
 [`PRODUCT.md`](PRODUCT.md).
 
+The [architecture map](docs/ARCHITECTURE.md) shows package ownership and dependencies.
+
 > **Go primitives and protocol adapters for cryptographic identity, authorization, delegation, attestations, proofs, and blockchain commitments.**
 > _Created & Architected by Brian Perin — San Francisco, CA_
 
@@ -136,6 +138,37 @@ wrapped, err := envelope.Wrap(kek, dek)
 unwrapped, err := envelope.Unwrap(kek, wrapped)
 ```
 
+#### NIST Post-Quantum Cryptography
+
+| Package | Standard | Parameter sets |
+| --- | --- | --- |
+| `crypto/mlkem` | [FIPS 203] | ML-KEM-512, ML-KEM-768, ML-KEM-1024 |
+| `crypto/mldsa` | [FIPS 204] | ML-DSA-44, ML-DSA-65, ML-DSA-87 |
+| `crypto/slhdsa` | [FIPS 205] | All 12 SHA2 and SHAKE parameter sets |
+
+```go
+recipient, publicKey, err := mlkem.GenerateKey(mlkem.MLKEM768)
+encapsulationKey, err := mlkem.NewPublicKey(mlkem.MLKEM768, publicKey.Bytes())
+ciphertext, senderSecret, err := encapsulationKey.Encapsulate()
+recipientSecret, err := recipient.Decapsulate(ciphertext)
+```
+
+ML-KEM establishes a 32-byte shared secret. Authenticate the recipient's public key through the calling protocol. For a modified ciphertext of the expected length, decapsulation returns a fallback secret, so use the calling protocol’s authenticated encryption or key confirmation to detect failure.
+
+```go
+priv, pub, err := mldsa.GenerateKey(mldsa.MLDSA87)
+sig, err := priv.Sign(message, "trust/attestation/v1")
+valid := pub.Verify(sig, message, "trust/attestation/v1")
+```
+
+SLH-DSA uses the same signature API. `GenerateKey(slhdsa.SHA2_256s)` selects a category 5 hash-based signature suite. Both packages expose pure signatures over the message and up to 255 bytes of context. Store the selected parameter set alongside raw key bytes and protect private key exports against disclosure and modification. SLH-DSA private-key import decodes the stored public root, so import private keys from integrity-protected storage.
+
+These APIs are available directly under `crypto/`. Integration into JOSE, COSE, attestation, and HPKE requires a protocol-specific implementation. FIPS 140-3 validation applies to the cryptographic module used in a deployment.
+
+[FIPS 203]: https://csrc.nist.gov/pubs/fips/203/final
+[FIPS 204]: https://csrc.nist.gov/pubs/fips/204/final
+[FIPS 205]: https://csrc.nist.gov/pubs/fips/205/final
+
 ---
 
 ### Tier 2: Authentication & Identity (`auth/*`)
@@ -200,7 +233,7 @@ The `trust` core delegates standard wire formats to vetted Go libraries:
 | `decred/dcrd/secp256k1/v4` | secp256k1 elliptic curve operations |
 | `fxamacker/cbor/v2`        | CBOR / EAT encoding                 |
 | `zeebo/blake3`             | BLAKE3 hashing                      |
-| `cloudflare/circl`         | HPKE (RFC 9180)                     |
+| `cloudflare/circl`         | HPKE, ML-KEM, SLH-DSA              |
 | `lestrrat-go/jwx/v3`       | JWK / JWS / JWT                     |
 | `veraison/go-cose`         | COSE Sign1                          |
 | `golang.org/x/crypto`      | HKDF, argon2, XChaCha20-Poly1305    |
