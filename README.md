@@ -143,7 +143,6 @@ unwrapped, err := envelope.Unwrap(kek, wrapped)
 | Package | Standard | Parameter sets |
 | --- | --- | --- |
 | `crypto/mlkem` | [FIPS 203] | ML-KEM-512, ML-KEM-768, ML-KEM-1024 |
-| `crypto/mldsa` | [FIPS 204] | ML-DSA-44, ML-DSA-65, ML-DSA-87 |
 | `crypto/slhdsa` | [FIPS 205] | All 12 SHA2 and SHAKE parameter sets |
 
 ```go
@@ -156,17 +155,22 @@ recipientSecret, err := recipient.Decapsulate(ciphertext)
 ML-KEM establishes a 32-byte shared secret. Authenticate the recipient's public key through the calling protocol. For a modified ciphertext of the expected length, decapsulation returns a fallback secret, so use the calling protocol’s authenticated encryption or key confirmation to detect failure.
 
 ```go
-priv, pub, err := mldsa.GenerateKey(mldsa.MLDSA87)
-sig, err := priv.Sign(message, "trust/attestation/v1")
-valid := pub.Verify(sig, message, "trust/attestation/v1")
+priv, pub, err := slhdsa.GenerateKey(slhdsa.SHA2_256s)
+if err != nil {
+    return err
+}
+sig, err := priv.Sign(manifest, "trust/artifact/v1")
+if err != nil {
+    return err
+}
+valid := pub.Verify(sig, manifest, "trust/artifact/v1")
 ```
 
-SLH-DSA uses the same signature API. `GenerateKey(slhdsa.SHA2_256s)` selects a category 5 hash-based signature suite. Both packages expose pure signatures over the message and up to 255 bytes of context. Store the selected parameter set alongside raw key bytes and protect private key exports against disclosure and modification. SLH-DSA private-key import decodes the stored public root, so import private keys from integrity-protected storage.
+For long-lived artifacts, use category 5 SLH-DSA. The SHA2 and SHAKE `256s` variants produce 29,792-byte signatures. The `256f` variants trade larger, 49,856-byte signatures for faster signing. Use a fixed application context of up to 255 bytes and carry the exact parameter set with the encoded keys. Private-key import recomputes and checks the stored public root. Keep private keys in confidential, integrity-protected storage.
 
 These APIs are available directly under `crypto/`. Integration into JOSE, COSE, attestation, and HPKE requires a protocol-specific implementation. FIPS 140-3 validation applies to the cryptographic module used in a deployment.
 
 [FIPS 203]: https://csrc.nist.gov/pubs/fips/203/final
-[FIPS 204]: https://csrc.nist.gov/pubs/fips/204/final
 [FIPS 205]: https://csrc.nist.gov/pubs/fips/205/final
 
 ---
@@ -258,8 +262,7 @@ cd trust && go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck .
 
 ## Roadmap
 
-- **Post-Quantum Cryptography (PQC)**: ML-KEM (Kyber) for key encapsulation,
-  ML-DSA (Dilithium) for quantum-resistant signatures.
+- Post-quantum protocol integration for SLH-DSA signatures and ML-KEM key establishment.
 - **Decentralized Agent Discovery**: Smart contract registry standards for
   verifiable agent identity lookup and capability advertisement on-chain.
 

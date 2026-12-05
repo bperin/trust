@@ -869,57 +869,6 @@
       }
     },
     {
-      "id": "ml-dsa",
-      "name": "ML-DSA",
-      "category": "signature",
-      "standard": {
-        "id": "FIPS 204",
-        "title": "Module-Lattice-Based Digital Signature Standard",
-        "publisher": "NIST",
-        "url": "https://csrc.nist.gov/pubs/fips/204/final"
-      },
-      "origin": {
-        "designed_by": "CRYSTALS-Dilithium team",
-        "year": 2024,
-        "context": "NIST standardized a derivative of CRYSTALS-Dilithium."
-      },
-      "math": {
-        "construction": "Module-lattice digital signatures",
-        "primitive": "Module Learning With Errors and Module Short Integer Solution problems",
-        "operations": "Polynomial arithmetic, SHAKE and rejection sampling"
-      },
-      "security": {
-        "nist_categories": {
-          "ML-DSA-44": 2,
-          "ML-DSA-65": 3,
-          "ML-DSA-87": 5
-        },
-        "status": "secure",
-        "known_attacks": [],
-        "breakability": "Security relies on module-lattice hardness. The pure signing interface binds the message and its application context."
-      },
-      "usage_in_platform": [
-        "Standalone primitive in crypto/mldsa"
-      ],
-      "dependencies": {
-        "source": "Go stdlib",
-        "package": "crypto/mldsa",
-        "third_party": false
-      },
-      "national_security": {
-        "cnsa_2_0": "approved_for_ts",
-        "cnsa_note": "CNSA 2.0 specifies ML-DSA-87 for all classification levels.",
-        "fips_140_3": "deployment_validation_required"
-      },
-      "godoc_citation": "[FIPS 204]",
-      "skill": {
-        "primary": "golang-security",
-        "secondary": [
-          "wycheproof"
-        ]
-      }
-    },
-    {
       "id": "slh-dsa",
       "name": "SLH-DSA",
       "category": "signature",

@@ -21,12 +21,11 @@ flowchart TD
 | `crypto/envelope` | Wraps symmetric keys and runs the RFC 9180 X25519 HPKE suite. |
 | `crypto/hash` | Provides SHA-2, SHA-3, Keccak, and BLAKE3 digests. |
 | `crypto/hkdf` | Provides HKDF-SHA256 derivation. |
-| `crypto/mldsa` | Binds FIPS 204 parameters and context to Go's ML-DSA keys and signatures. |
 | `crypto/mlkem` | Binds all three FIPS 203 parameter sets to one CIRCL backend and uses 64-byte private-key seeds. |
 | `crypto/rand` | Generates cryptographically secure random bytes. |
 | `crypto/rsa` | Signs and verifies RSA-PSS and PKCS#1 v1.5 signatures. |
 | `crypto/secp256k1` | Signs, verifies, and recovers secp256k1 keys. |
-| `crypto/slhdsa` | Binds FIPS 205 parameters and context to CIRCL’s SLH-DSA keys and signatures. |
+| `crypto/slhdsa` | Binds FIPS 205 parameters and context to CIRCL’s SLH-DSA keys and signatures and checks restored key pairs. |
 | `crypto/x25519` | Performs X25519 key agreement. |
 | `identity/did` | Parses decentralized identifiers and defines resolver contracts. |
 | `identity/didpkh` | Resolves and verifies blockchain account DIDs. |

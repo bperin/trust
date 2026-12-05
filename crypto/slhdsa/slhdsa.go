@@ -2,7 +2,9 @@
 package slhdsa
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 
@@ -58,15 +60,29 @@ func GenerateKey(params Parameters) (*PrivateKey, *PublicKey, error) {
 	return &PrivateKey{key: &priv}, &PublicKey{key: &pub}, nil
 }
 
-// NewPrivateKey parses raw SK.seed || SK.prf || PK.seed || PK.root for params [FIPS 205].
+// NewPrivateKey restores a raw signing key and checks its stored public root [FIPS 205].
 func NewPrivateKey(params Parameters, encoded []byte) (*PrivateKey, error) {
 	id, err := circl.IDByName(string(params))
 	if err != nil {
 		return nil, ErrInvalidParameters
 	}
-	key := circl.PrivateKey{ID: id}
-	if err := key.UnmarshalBinary(encoded); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidKey, err)
+	scheme := id.Scheme()
+	if len(encoded) != scheme.PrivateKeySize() {
+		return nil, fmt.Errorf("%w: got %d bytes, want %d", ErrInvalidKey, len(encoded), scheme.PrivateKeySize())
+	}
+
+	n := scheme.PublicKeySize() / 2
+	// CIRCL consumes the saved SK.seed, SK.prf and PK.seed in wire order.
+	pub, key, err := circl.GenerateKey(bytes.NewReader(encoded[:3*n]), id)
+	if err != nil {
+		return nil, fmt.Errorf("slhdsa: regenerate private key: %w", err)
+	}
+	publicBytes, err := pub.MarshalBinary()
+	if err != nil {
+		return nil, fmt.Errorf("slhdsa: encode regenerated public key: %w", err)
+	}
+	if subtle.ConstantTimeCompare(publicBytes, encoded[2*n:]) != 1 {
+		return nil, fmt.Errorf("%w: public root does not match stored seeds", ErrInvalidKey)
 	}
 	return &PrivateKey{key: &key}, nil
 }

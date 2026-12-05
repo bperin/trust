@@ -20,6 +20,9 @@ func TestRoundTrip(t *testing.T) {
 		size    int
 	}{
 		{slhdsa.SHA2_128f, slhdsa.SHAKE_128f, 17088},
+		{slhdsa.SHA2_256s, slhdsa.SHAKE_256s, 29792},
+		{slhdsa.SHA2_256f, slhdsa.SHAKE_256f, 49856},
+		{slhdsa.SHAKE_256s, slhdsa.SHA2_256s, 29792},
 		{slhdsa.SHAKE_256f, slhdsa.SHA2_256f, 49856},
 	} {
 		t.Run(string(tc.params), func(t *testing.T) {
@@ -111,6 +114,39 @@ func TestInvalidKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.call(); !errors.Is(err, tc.want) {
 				t.Errorf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestPrivateKeyRestoreRejectsInconsistentKeys(t *testing.T) {
+	t.Parallel()
+	const params = slhdsa.SHA2_256f
+	private, _, err := slhdsa.GenerateKey(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := private.Bytes()
+	n := len(encoded) / 4
+	for _, tc := range []struct {
+		name   string
+		params slhdsa.Parameters
+		offset int
+	}{
+		{"changed secret seed", params, 0},
+		{"changed public seed", params, 2 * n},
+		{"changed stored root", params, 3 * n},
+		{"wrong hash family", slhdsa.SHAKE_256f, -1},
+		{"wrong tree parameters", slhdsa.SHA2_256s, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := append([]byte(nil), encoded...)
+			if tc.offset >= 0 {
+				data[tc.offset] ^= 1
+			}
+			key, err := slhdsa.NewPrivateKey(tc.params, data)
+			if key != nil || !errors.Is(err, slhdsa.ErrInvalidKey) {
+				t.Errorf("NewPrivateKey returned key=%t, error=%v, want nil and ErrInvalidKey", key != nil, err)
 			}
 		})
 	}
