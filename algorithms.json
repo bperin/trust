@@ -415,26 +415,26 @@
       },
       "math": {
         "construction": "Key Encapsulation Mechanism (KEM) + AEAD",
-        "primitive": "X25519 KEM + HKDF-SHA256 + ChaCha20-Poly1305 or AES-GCM",
-        "key_bits": 256,
+        "primitive": "X25519 DHKEM + HKDF-SHA256 + AES-128-GCM",
+        "key_bits": 128,
         "operations": "ECDH key agreement + HKDF key schedule + AEAD encryption"
       },
       "security": {
         "bits_of_security": 128,
         "status": "secure",
         "known_attacks": [],
-        "breakability": "No practical attacks. Security reduces to the underlying KEM (X25519), KDF (HKDF), and AEAD. Provides forward secrecy when ephemeral keys are used."
+        "breakability": "The RFC 9180 base-mode suite depends on X25519, HKDF-SHA256 and AES-128-GCM. Compromise of the recipient private key exposes past ciphertexts sent to that key."
       },
       "usage_in_platform": ["Optional: wrap DEKs for public-key recipients (when KEK is a public key, not a symmetric key)", "envelope encryption for multi-recipient scenarios"],
       "dependencies": {
-        "source": "trust X25519 + HKDF + AEAD wrappers — composition implemented by us per RFC 9180",
-        "package": "internal (trust/crypto/x25519, trust/crypto/hkdf, trust/crypto/aead)",
-        "third_party": false,
+        "source": "Cloudflare CIRCL",
+        "package": "github.com/cloudflare/circl/hpke",
+        "third_party": true,
         "composition": true
       },
       "national_security": {
         "cnsa_2_0": "not_listed",
-        "cnsa_note": "Not in CNSA 2.0. Would need P-384 KEM for TS.",
+        "cnsa_note": "The X25519 base-mode suite is outside CNSA 2.0.",
         "fips_140_3": "not_validated (in most modules)",
         "sp_800_57": "not_approved_for_nss"
       },
@@ -812,6 +812,106 @@
         "sp_800_53": "IA-5 (authenticator generation)"
       },
       "godoc_citation": "[SP 800-90A]",
+      "skill": {
+        "primary": "golang-security",
+        "secondary": []
+      }
+    },
+    {
+      "id": "ml-kem",
+      "name": "ML-KEM",
+      "category": "key_agreement",
+      "standard": {
+        "id": "FIPS 203",
+        "title": "Module-Lattice-Based Key-Encapsulation Mechanism Standard",
+        "publisher": "NIST",
+        "url": "https://csrc.nist.gov/pubs/fips/203/final"
+      },
+      "origin": {
+        "designed_by": "CRYSTALS-Kyber team",
+        "year": 2024,
+        "context": "NIST standardized a derivative of CRYSTALS-Kyber."
+      },
+      "math": {
+        "construction": "Module-lattice KEM with implicit rejection",
+        "primitive": "Module Learning With Errors (Module-LWE)",
+        "operations": "Polynomial arithmetic and SHA-3/SHAKE"
+      },
+      "security": {
+        "nist_categories": {
+          "ML-KEM-512": 1,
+          "ML-KEM-768": 3,
+          "ML-KEM-1024": 5
+        },
+        "status": "secure",
+        "known_attacks": [],
+        "breakability": "Security relies on module-lattice hardness. Decapsulation of an invalid ciphertext of the expected length yields a pseudorandom secret."
+      },
+      "usage_in_platform": [
+        "Standalone primitive in crypto/mlkem"
+      ],
+      "dependencies": {
+        "source": "Cloudflare CIRCL",
+        "package": "github.com/cloudflare/circl/kem/mlkem",
+        "third_party": true
+      },
+      "national_security": {
+        "cnsa_2_0": "approved_for_ts",
+        "cnsa_note": "CNSA 2.0 specifies ML-KEM-1024 for all classification levels.",
+        "fips_140_3": "deployment_validation_required"
+      },
+      "godoc_citation": "[FIPS 203]",
+      "skill": {
+        "primary": "golang-security",
+        "secondary": [
+          "wycheproof"
+        ]
+      }
+    },
+    {
+      "id": "slh-dsa",
+      "name": "SLH-DSA",
+      "category": "signature",
+      "standard": {
+        "id": "FIPS 205",
+        "title": "Stateless Hash-Based Digital Signature Standard",
+        "publisher": "NIST",
+        "url": "https://csrc.nist.gov/pubs/fips/205/final"
+      },
+      "origin": {
+        "designed_by": "SPHINCS+ team",
+        "year": 2024,
+        "context": "NIST standardized a derivative of SPHINCS+."
+      },
+      "math": {
+        "construction": "Stateless hash-based signatures",
+        "primitive": "WOTS+, FORS and an XMSS hypertree",
+        "operations": "SHA-2 or SHAKE"
+      },
+      "security": {
+        "nist_categories": {
+          "SHA2/SHAKE-128s/f": 1,
+          "SHA2/SHAKE-192s/f": 3,
+          "SHA2/SHAKE-256s/f": 5
+        },
+        "status": "secure",
+        "known_attacks": [],
+        "breakability": "Security relies on the underlying hash functions. Smaller signatures take more time to generate."
+      },
+      "usage_in_platform": [
+        "Standalone primitive in crypto/slhdsa"
+      ],
+      "dependencies": {
+        "source": "Cloudflare CIRCL",
+        "package": "github.com/cloudflare/circl/sign/slhdsa",
+        "third_party": true
+      },
+      "national_security": {
+        "cnsa_2_0": "not_listed",
+        "cnsa_note": "CNSA 2.0 lists ML-DSA-87, LMS and XMSS for digital signature uses specified in the suite.",
+        "fips_140_3": "deployment_validation_required"
+      },
+      "godoc_citation": "[FIPS 205]",
       "skill": {
         "primary": "golang-security",
         "secondary": []

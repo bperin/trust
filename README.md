@@ -10,6 +10,8 @@
 The product boundary for the `trust`, `auth`, and `chain` modules is defined in
 [`PRODUCT.md`](PRODUCT.md).
 
+The [architecture map](docs/ARCHITECTURE.md) shows package ownership and dependencies.
+
 > **Go primitives and protocol adapters for cryptographic identity, authorization, delegation, attestations, proofs, and blockchain commitments.**
 > _Created & Architected by Brian Perin — San Francisco, CA_
 
@@ -136,6 +138,41 @@ wrapped, err := envelope.Wrap(kek, dek)
 unwrapped, err := envelope.Unwrap(kek, wrapped)
 ```
 
+#### NIST Post-Quantum Cryptography
+
+| Package | Standard | Parameter sets |
+| --- | --- | --- |
+| `crypto/mlkem` | [FIPS 203] | ML-KEM-512, ML-KEM-768, ML-KEM-1024 |
+| `crypto/slhdsa` | [FIPS 205] | All 12 SHA2 and SHAKE parameter sets |
+
+```go
+recipient, publicKey, err := mlkem.GenerateKey(mlkem.MLKEM768)
+encapsulationKey, err := mlkem.NewPublicKey(mlkem.MLKEM768, publicKey.Bytes())
+ciphertext, senderSecret, err := encapsulationKey.Encapsulate()
+recipientSecret, err := recipient.Decapsulate(ciphertext)
+```
+
+ML-KEM establishes a 32-byte shared secret. Authenticate the recipient's public key through the calling protocol. For a modified ciphertext of the expected length, decapsulation returns a fallback secret, so use the calling protocol’s authenticated encryption or key confirmation to detect failure.
+
+```go
+priv, pub, err := slhdsa.GenerateKey(slhdsa.SHA2_256s)
+if err != nil {
+    return err
+}
+sig, err := priv.Sign(manifest, "trust/artifact/v1")
+if err != nil {
+    return err
+}
+valid := pub.Verify(sig, manifest, "trust/artifact/v1")
+```
+
+For long-lived artifacts, use category 5 SLH-DSA. The SHA2 and SHAKE `256s` variants produce 29,792-byte signatures. The `256f` variants trade larger, 49,856-byte signatures for faster signing. Use a fixed application context of up to 255 bytes and carry the exact parameter set with the encoded keys. Private-key import recomputes and checks the stored public root. Keep private keys in confidential, integrity-protected storage.
+
+These APIs are available directly under `crypto/`. Integration into JOSE, COSE, attestation, and HPKE requires a protocol-specific implementation. FIPS 140-3 validation applies to the cryptographic module used in a deployment.
+
+[FIPS 203]: https://csrc.nist.gov/pubs/fips/203/final
+[FIPS 205]: https://csrc.nist.gov/pubs/fips/205/final
+
 ---
 
 ### Tier 2: Authentication & Identity (`auth/*`)
@@ -200,7 +237,7 @@ The `trust` core delegates standard wire formats to vetted Go libraries:
 | `decred/dcrd/secp256k1/v4` | secp256k1 elliptic curve operations |
 | `fxamacker/cbor/v2`        | CBOR / EAT encoding                 |
 | `zeebo/blake3`             | BLAKE3 hashing                      |
-| `cloudflare/circl`         | HPKE (RFC 9180)                     |
+| `cloudflare/circl`         | HPKE, ML-KEM, SLH-DSA              |
 | `lestrrat-go/jwx/v3`       | JWK / JWS / JWT                     |
 | `veraison/go-cose`         | COSE Sign1                          |
 | `golang.org/x/crypto`      | HKDF, argon2, XChaCha20-Poly1305    |
@@ -225,8 +262,7 @@ cd trust && go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck .
 
 ## Roadmap
 
-- **Post-Quantum Cryptography (PQC)**: ML-KEM (Kyber) for key encapsulation,
-  ML-DSA (Dilithium) for quantum-resistant signatures.
+- Post-quantum protocol integration for SLH-DSA signatures and ML-KEM key establishment.
 - **Decentralized Agent Discovery**: Smart contract registry standards for
   verifiable agent identity lookup and capability advertisement on-chain.
 

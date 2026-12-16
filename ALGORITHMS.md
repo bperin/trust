@@ -49,7 +49,8 @@ Algorithm
 │   ├── rounds             # round count
 │   └── operations         # what arithmetic is used (ARX, GF(2^128), mod exp, ...)
 ├── security
-│   ├── bits_of_security   # equivalent symmetric strength
+│   ├── bits_of_security   # equivalent symmetric strength where applicable
+│   ├── nist_categories    # NIST PQC category by parameter set
 │   ├── status             # secure | secure_with_caveats | broken | weakened
 │   ├── collision_resistance_bits  # for hashes
 │   ├── preimage_resistance_bits   # for hashes
@@ -100,7 +101,7 @@ Algorithm
 | Algorithm | Standard | Security | Status | CNSA 2.0        | Source   |
 | --------- | -------- | -------- | ------ | --------------- | -------- |
 | AES-KW    | RFC 3394 | 256-bit  | secure | approved for TS | x/crypto |
-| HPKE      | RFC 9180 | 128-bit  | secure | not listed      | x/crypto |
+| HPKE      | RFC 9180 | 128-bit  | secure | not listed      | CIRCL    |
 
 ### Key Agreement
 
@@ -117,6 +118,15 @@ Algorithm
 | RSA-PSS     | RFC 8017              | 112-bit (2048) / 128-bit (3072) | secure                            | approved for TS (>=3072)   | stdlib      |
 | ECDSA P-256 | FIPS 186-4            | 128-bit                         | secure with caveats (nonce-reuse) | not for TS (needs P-384)   | stdlib      |
 | ECDSA P-384 | FIPS 186-4            | 192-bit                         | secure with caveats (nonce-reuse) | approved for TS            | stdlib      |
+
+### Post-Quantum
+
+| Algorithm | Standard | NIST security categories | Parameter sets | Backend |
+| --- | --- | --- | --- | --- |
+| ML-KEM | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) | 1, 3, 5 | 512, 768, 1024 | CIRCL |
+| SLH-DSA | [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) | 1, 3, 5 | SHA2 and SHAKE at 128, 192, and 256, each in small and fast variants | CIRCL |
+
+Trust uses category 5 SLH-DSA for new post-quantum signature profiles.
 
 ### Random
 
@@ -138,7 +148,7 @@ someone actually break this?" Here's the quick reference:
 | XChaCha20-Poly1305 | No. 192-bit nonce makes random-nonce collision impossible.               | N/A — nonce reuse is not a practical concern with 192-bit random nonces.                                                                                    |
 | Ed25519            | No. Deterministic signing eliminates nonce failures.                     | N/A.                                                                                                                                                        |
 | secp256k1          | No (on the curve). **Yes if nonce reused.**                              | Nonce reuse leaks the private key completely. This is how the PlayStation 3 was hacked in 2010. RFC 6979 deterministic nonces prevent it. We enforce them.  |
-| RSA-PSS            | No (classically). **Yes with a quantum computer (Shor's).**              | Shor's algorithm factors n in polynomial time. Not yet practical (needs millions of qubits). NIST PQC (CRYSTALS-Dilithium) is the post-quantum replacement. |
+| RSA-PSS            | No (classically). **Yes with a quantum computer (Shor's).**              | Shor's algorithm factors n in polynomial time. Not yet practical (needs millions of qubits). Trust provides SLH-DSA for post-quantum signatures. |
 | ECDSA P-256/P-384  | No (on the curve). **Yes if nonce reused.** Same quantum concern as RSA. | Same as secp256k1 for nonce reuse. Shor's algorithm breaks ECDLP.                                                                                           |
 | X25519             | No.                                                                      | N/A. Quantum: Shor's breaks ECDH.                                                                                                                           |
 
@@ -148,8 +158,10 @@ someone actually break this?" Here's the quick reference:
 | ---------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | Commercial product     | Anything in this registry                                                | N/A — all are commercially safe                                            |
 | Federal / FISMA system | SHA-256, AES-256-GCM, RSA-2048+, ECDSA P-256, Ed25519 (FIPS 186-5)       | secp256k1, Keccak-256, BLAKE3, X25519 (not FIPS-validated in most modules) |
-| TOP SECRET (CNSA 2.0)  | AES-256-GCM, SHA-384 (not SHA-256), RSA-3072+, ECDSA P-384               | secp256k1, X25519, Ed25519, BLAKE3, Keccak-256, XChaCha20-Poly1305         |
-| Post-quantum (future)  | CRYSTALS-Dilithium (signing), CRYSTALS-Kyber (KEM) — not yet implemented | RSA, ECDSA, ECDH (all broken by Shor's)                                    |
+| CNSA 2.0               | AES-256, SHA-384 or SHA-512 as specified, ML-KEM-1024, ML-DSA-87          | See the suite's requirements for each deployment and use case             |
+| Post-quantum           | ML-KEM for key establishment and SLH-DSA for signatures            | RSA, ECDSA, ECDH (vulnerable to Shor's algorithm)                          |
+
+The NSA documents CNSA parameter requirements and deployment constraints in its [CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf).
 
 ## Skill Mapping
 
