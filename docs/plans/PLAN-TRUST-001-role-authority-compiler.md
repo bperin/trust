@@ -22,8 +22,8 @@ One pure function in `auth/httpauth` that compiles an `httpauth.RoleSet` (roles 
 
 ## Work
 
-- **T001 — `CapabilityCatalog` + `CompileAuthorities`.**
-  - Owned: `auth/httpauth/compile.go`, `auth/httpauth/compile_test.go`.
+- **T001 — `CapabilityCatalog` + `CompileAuthorities`.** ✅ **Done (`dev@d3ece4a`)** — `CapabilityCatalog`, `CompileAuthority` (flatten + wildcard expansion + scope deny + sort), `RoleSet.Has`, 39 table-driven cases incl. no-escalation; `gofmt`/`build`/`vet`/`go test -race ./...` green.
+  - Owned: `auth/httpauth/compile.go`, `auth/httpauth/compile_test.go`, `auth/httpauth/roles.go`.
   - Needs: `dev@ad01a5b` (has `authority`, `delegation`, `httpauth`).
   - Contract: `CapabilityCatalog` = the grantable universe (map/set of `authority.Capability`); `CompileAuthorities(roles *RoleSet, roleNames []string, catalog CapabilityCatalog, grant authority.Authority) (authority.Authority, error)` fills `grant.Capabilities` from the flattened+expanded closure, preserves `Subject`/`Scope`/`Validity`/`DelegationConstraints`/`Status`, zeroes `Proof`. Errors: `ErrCapabilityCatalogRequired`, `ErrEmptyScope`, `ErrUnknownRole` (+ reuses `RoleSet` errors).
   - Done when: table-driven + negative tests pass — multi-parent flatten, exact `ns:name` pass-through, `ns:*` and `*` expansion against a catalog, wildcard-without-catalog, empty-scope deny, unknown role, no-escalation vs a parent grant — and `go test -race ./auth/... && go vet ./auth/...` exit 0 in `/Users/brian/code/trust`.
