@@ -1,8 +1,8 @@
 package httpauth
 
 import (
-	stded25519 "crypto/ed25519"
 	"context"
+	stded25519 "crypto/ed25519"
 	"errors"
 	"fmt"
 	"time"
