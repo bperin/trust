@@ -29,7 +29,6 @@ require (
 )
 
 require (
-	github.com/bperin/go-hygiene v0.6.0 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/lestrrat-go/blackmagic v1.0.4 // indirect
@@ -43,5 +42,3 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 )
-
-tool github.com/bperin/go-hygiene/cmd/go-hygiene
