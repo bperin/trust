@@ -111,6 +111,15 @@ func (rs *RoleSet) Capabilities(roleNames ...string) []string {
 	return out
 }
 
+// Has reports whether roleName is defined in the role set.
+func (rs *RoleSet) Has(roleName string) bool {
+	if rs == nil {
+		return false
+	}
+	_, ok := rs.capsByRole[roleName]
+	return ok
+}
+
 // Allows reports whether roleNames collectively grant every capability in required.
 // Capability matching supports exact names ("series:read"), resource wildcards
 // ("series:*"), and full wildcard ("*").
