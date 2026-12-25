@@ -57,6 +57,9 @@ func TestAlgorithmValuesPinned(t *testing.T) {
 		{"RS256", AlgorithmRS256, 8},
 		{"RS384", AlgorithmRS384, 9},
 		{"RS512", AlgorithmRS512, 10},
+		{"ML-DSA-44", AlgorithmMLDSA44, 11},
+		{"ML-DSA-65", AlgorithmMLDSA65, 12},
+		{"ML-DSA-87", AlgorithmMLDSA87, 13},
 	}
 
 	for _, tt := range tests {
@@ -89,6 +92,9 @@ func TestCanSign(t *testing.T) {
 		{"RS256", AlgorithmRS256, false},
 		{"RS384", AlgorithmRS384, false},
 		{"RS512", AlgorithmRS512, false},
+		{"ML-DSA-44", AlgorithmMLDSA44, true},
+		{"ML-DSA-65", AlgorithmMLDSA65, true},
+		{"ML-DSA-87", AlgorithmMLDSA87, true},
 		{"zero", Algorithm(0), false},
 		{"unregistered", Algorithm(999), false},
 	}

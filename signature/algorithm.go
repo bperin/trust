@@ -23,6 +23,11 @@ const (
 	AlgorithmRS256  Algorithm = 8
 	AlgorithmRS384  Algorithm = 9
 	AlgorithmRS512  Algorithm = 10
+
+	// ML-DSA JOSE names and COSE labels are registered in [RFC 9964].
+	AlgorithmMLDSA44 Algorithm = 11
+	AlgorithmMLDSA65 Algorithm = 12
+	AlgorithmMLDSA87 Algorithm = 13
 )
 
 // algorithmInfo holds the JOSE and COSE identifiers and signing capability for an algorithm.
@@ -46,6 +51,10 @@ var algorithmTable = [...]algorithmInfo{
 	AlgorithmRS256:  {"RS256", -257, false},
 	AlgorithmRS384:  {"RS384", -258, false},
 	AlgorithmRS512:  {"RS512", -259, false},
+
+	AlgorithmMLDSA44: {"ML-DSA-44", -48, true},
+	AlgorithmMLDSA65: {"ML-DSA-65", -49, true},
+	AlgorithmMLDSA87: {"ML-DSA-87", -50, true},
 }
 
 // JOSE returns the JOSE algorithm name ([RFC 7518], [RFC 8812]).

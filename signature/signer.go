@@ -7,6 +7,7 @@ import (
 
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/crypto/x25519"
@@ -87,6 +88,8 @@ func publicKeyForPrivateKey(key crypto.PrivateKey) (crypto.PublicKey, error) {
 	case *secp256k1.PrivateKey:
 		return k.Public(), nil
 	case *ecdsa.PrivateKey:
+		return k.Public(), nil
+	case *mldsa.PrivateKey:
 		return k.Public(), nil
 	case *rsa.PSSPrivateKey:
 		return k.Public(), nil

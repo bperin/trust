@@ -8,6 +8,7 @@ import (
 
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/crypto/x25519"
@@ -46,6 +47,24 @@ func generateKeyPair(t *testing.T, alg Algorithm) keyPair {
 		priv, pub, err := ecdsa.GenerateKey(elliptic.P384(), crypto.SHA384)
 		if err != nil {
 			t.Fatalf("ecdsa.GenerateKey: %v", err)
+		}
+		return keyPair{priv, pub, alg}
+	case AlgorithmMLDSA44:
+		priv, pub, err := mldsa.GenerateKey44()
+		if err != nil {
+			t.Fatalf("mldsa.GenerateKey44: %v", err)
+		}
+		return keyPair{priv, pub, alg}
+	case AlgorithmMLDSA65:
+		priv, pub, err := mldsa.GenerateKey65()
+		if err != nil {
+			t.Fatalf("mldsa.GenerateKey65: %v", err)
+		}
+		return keyPair{priv, pub, alg}
+	case AlgorithmMLDSA87:
+		priv, pub, err := mldsa.GenerateKey87()
+		if err != nil {
+			t.Fatalf("mldsa.GenerateKey87: %v", err)
 		}
 		return keyPair{priv, pub, alg}
 	case AlgorithmPS256:
@@ -96,6 +115,7 @@ func allAlgorithms() []Algorithm {
 		AlgorithmEdDSA, AlgorithmES256K, AlgorithmES256, AlgorithmES384,
 		AlgorithmPS256, AlgorithmPS384, AlgorithmPS512,
 		AlgorithmRS256, AlgorithmRS384, AlgorithmRS512,
+		AlgorithmMLDSA44, AlgorithmMLDSA65, AlgorithmMLDSA87,
 	}
 }
 
