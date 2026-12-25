@@ -70,4 +70,4 @@ Stateless, embeddable: `Store` interface (consumer supplies persistence: `ListRo
 
 - Decisions: [`docs/adr/0001-ownership-boundary.md`](adr/0001-ownership-boundary.md), [`docs/adr/0002-agent-access-control.md`](adr/0002-agent-access-control.md).
 - Plans: [`docs/plans/INDEX.md`](plans/INDEX.md).
-- Package map: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · algorithms: [`ALGORITHMS.md`](../ALGORITHMS.md).
+- Package map: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · algorithms: [`ALGORITHMS.md`](https://github.com/bperin/trust/blob/main/ALGORITHMS.md).

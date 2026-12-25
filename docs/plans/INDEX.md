@@ -14,4 +14,4 @@ Planning-only. Order is oldest-ready first; a plan grants no implementation auth
 
 6. [PLAN-TRUST-006 — Finish the auth layer: key hierarchy, passkeys, ML-DSA wire, X.509 bridge, dashboard docs](PLAN-TRUST-006-finish-auth-layer.md) — **Ready**.
 
-Architecture overview: [`docs/WIKI.md`](../WIKI.md) · decisions: [`docs/adr/`](../adr/).
+Architecture overview: [`docs/WIKI.md`](../WIKI.md) · decisions: [ADR-0001](../adr/0001-ownership-boundary.md), [ADR-0002](../adr/0002-agent-access-control.md).

@@ -18,7 +18,7 @@ Close the remaining gaps between shipped `trust@v0.7.0` and the "first" the auth
 - **T2 — ML-DSA wire follow-ons** (from PLAN-TRUST-005). Owned `verification/binder_algorithm.go`, `identity/did/`, `identity/jwk/`. DID binder accepts AKP (`kty=7`) + a DID verification method for ML-DSA; JWS/COSE ML-DSA sign/verify (custom — jwx/go-cose lack it). Done when an ML-DSA-signed authority chain verifies end-to-end through `Engine.Verify` with `WithRequireIdentity`.
 - **T3 — X.509→authority bridge** (from PLAN-TRUST-004 T4). Owned `verification/`. Tie leaf X.509 key/EKU/SAN to `Authority.Subject`/`Proof.KeyID`. Done when a cert-bearing authority verifies and a mismatched cert is rejected.
 - **T4 — Passkeys (WebAuthn)** (from PLAN-TRUST-003 T2). Owned `auth/webauthn/`. Challenge-response registration + authentication. Done when round-trip + negative tests pass.
-- **T5 — Architecture wiki + dashboard docs** — `docs/WIKI.md` written 2026-12-25 (identity vs authority planes, pipeline, crypto-agility, revocation/single-use, on-chain anchor, `httpauthadmin`). Remaining: link WIKI from `README.md` + `docs/ARCHITECTURE.md`. Done when linked.
+- **T5 — Docs site (MkDocs Material) + dashboard docs** — `docs/WIKI.md` + `mkdocs.yml` (MkDocs Material 9.8.3; `make docs` / `make docs-serve`; strict build passes → `site/`). Generated site replaces the hand-maintained wiki; `docs/index.md` is the landing page. **Done 2026-12-25.**
 
 ## Reuse-before-write
 

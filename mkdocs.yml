@@ -1,0 +1,37 @@
+site_name: trust
+site_description: Cryptographic identity, authority, delegation, attestations, proofs, and blockchain commitments.
+docs_dir: docs
+site_dir: site
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+nav:
+  - Home: index.md
+  - Security model: WIKI.md
+  - Architecture: ARCHITECTURE.md
+  - Decisions:
+      - ADR-0001 Ownership boundary: adr/0001-ownership-boundary.md
+      - ADR-0002 Agent access control: adr/0002-agent-access-control.md
+  - Plans:
+      - Index: plans/INDEX.md
+      - PLAN-TRUST-001 Role→Authority compiler: plans/PLAN-TRUST-001-role-authority-compiler.md
+      - PLAN-TRUST-002 httpauthadmin: plans/PLAN-TRUST-002-httpauth-admin.md
+      - PLAN-TRUST-003 Security layer: plans/PLAN-TRUST-003-security-layer.md
+      - PLAN-TRUST-004 Anti-spoof + identity pentest: plans/PLAN-TRUST-004-antispook-identity-pentest.md
+      - PLAN-TRUST-005 Signature prune + ML-DSA: plans/PLAN-TRUST-005-signature-prune-mldsa.md
+      - PLAN-TRUST-006 Finish auth layer: plans/PLAN-TRUST-006-finish-auth-layer.md
