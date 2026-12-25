@@ -74,11 +74,17 @@ type hierarchyFixture struct {
 // newHierarchyFixture builds org root -> operational -> agent authorities and an agent attestation.
 func newHierarchyFixture(t *testing.T) *hierarchyFixture {
 	t.Helper()
+	return newHierarchyFixtureFor(t, signature.AlgorithmEdDSA)
+}
+
+// newHierarchyFixtureFor builds an authority hierarchy whose keys all use alg.
+func newHierarchyFixtureFor(t *testing.T, alg signature.Algorithm) *hierarchyFixture {
+	t.Helper()
 	now := time.Now().Truncate(time.Second).UTC()
 	validity := authority.Validity{NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}
-	rootPriv, rootPub := newKeyPair(t, signature.AlgorithmEdDSA)
-	opsPriv, opsPub := newKeyPair(t, signature.AlgorithmEdDSA)
-	agentPriv, agentPub := newKeyPair(t, signature.AlgorithmEdDSA)
+	rootPriv, rootPub := newKeyPair(t, alg)
+	opsPriv, opsPub := newKeyPair(t, alg)
+	agentPriv, agentPub := newKeyPair(t, alg)
 	rootSigner := mustSigner(t, rootPriv)
 	opsSigner := mustSigner(t, opsPriv)
 	agentSigner := mustSigner(t, agentPriv)
@@ -375,6 +381,70 @@ func TestKeyHierarchy_WrongSignerRejected(t *testing.T) {
 				t.Fatalf("Verify: got %v, want nil", err)
 			}
 			attackAssertFailure(t, res, CheckChainLink, ErrKeyBinding, 0)
+		})
+	}
+}
+
+// assertMLDSAHierarchyProofs checks every hop proof uses alg and verifies.
+func assertMLDSAHierarchyProofs(t *testing.T, h *hierarchyFixture, alg signature.Algorithm) {
+	t.Helper()
+	for i, hop := range hierarchyHops(h.chain) {
+		if got, want := hop.Authority.Proof.Algorithm, alg; got != want {
+			t.Errorf("hop %d proof algorithm = %s, want %s", i, got.JOSE(), want.JOSE())
+		}
+		if err := authority.VerifyAuthorityProof(hop.Authority, hop.PublicKey); err != nil {
+			t.Errorf("VerifyAuthorityProof(hop %d): got %v, want nil", i, err)
+		}
+	}
+}
+
+// assertAKPResolverMethods checks each DID document binds one AKP JWK declaring alg.
+func assertAKPResolverMethods(t *testing.T, resolver *stubResolver, alg signature.Algorithm) {
+	t.Helper()
+	for _, docID := range []string{hierarchyRootDID, hierarchyOpsDID, hierarchyAgentDID} {
+		doc := resolver.docs[docID]
+		if got, want := len(doc.VerificationMethod), 1; got != want {
+			t.Fatalf("%s verification methods = %d, want %d", docID, got, want)
+		}
+		jwk := doc.VerificationMethod[0].PublicKeyJWK
+		if got, want := jwk["kty"], "AKP"; got != want {
+			t.Errorf("%s JWK kty = %v, want %v", docID, got, want)
+		}
+		if got, want := jwk["alg"], alg.JOSE(); got != want {
+			t.Errorf("%s JWK alg = %v, want %v", docID, got, want)
+		}
+	}
+}
+
+// TestKeyHierarchy_MLDSAChainVerifies verifies every ML-DSA parameter set end to end with identity required.
+func TestKeyHierarchy_MLDSAChainVerifies(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		alg  signature.Algorithm
+	}{
+		{name: "ML-DSA-44", alg: signature.AlgorithmMLDSA44},
+		{name: "ML-DSA-65", alg: signature.AlgorithmMLDSA65},
+		{name: "ML-DSA-87", alg: signature.AlgorithmMLDSA87},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHierarchyFixtureFor(t, tt.alg)
+			if got, want := h.att.Algorithm, tt.alg; got != want {
+				t.Fatalf("attestation algorithm = %s, want %s", got.JOSE(), want.JOSE())
+			}
+			assertMLDSAHierarchyProofs(t, h, tt.alg)
+			assertAKPResolverMethods(t, h.resolver, tt.alg)
+			res, err := NewEngine(WithRequireIdentity()).Verify(h.inputs())
+			attackAssertValid(t, res, err)
+			if got, want := checkStatus(res, CheckKeyBinding), CheckPassed; got != want {
+				t.Errorf("CheckKeyBinding status = %v, want %v", got, want)
+			}
+			if got, want := checkStatus(res, CheckChainLink), CheckPassed; got != want {
+				t.Errorf("CheckChainLink status = %v, want %v", got, want)
+			}
 		})
 	}
 }

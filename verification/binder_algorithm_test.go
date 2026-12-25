@@ -12,7 +12,7 @@ import (
 	"github.com/bperin/trust/signature"
 )
 
-// everyAlgorithm lists the ten registered signature algorithms.
+// everyAlgorithm lists the thirteen registered signature algorithms.
 var everyAlgorithm = []signature.Algorithm{
 	signature.AlgorithmEdDSA,
 	signature.AlgorithmES256K,
@@ -24,6 +24,9 @@ var everyAlgorithm = []signature.Algorithm{
 	signature.AlgorithmRS256,
 	signature.AlgorithmRS384,
 	signature.AlgorithmRS512,
+	signature.AlgorithmMLDSA44,
+	signature.AlgorithmMLDSA65,
+	signature.AlgorithmMLDSA87,
 }
 
 // bindTestMethod binds one verification method from a single-method document.
@@ -104,6 +107,10 @@ func TestKeyBinder_BindsEveryEncoding(t *testing.T) {
 		{"RS512 JWK", signature.AlgorithmRS512, "JsonWebKey2020", "", ""},
 		{"RS512 bare JOSE name", signature.AlgorithmRS512, "RS512", "", ""},
 		{"P-384 with no declared suite", signature.AlgorithmES384, "", "coordinates", "f"},
+		{"ML-DSA-44 JWK", signature.AlgorithmMLDSA44, "JsonWebKey2020", "", ""},
+		{"ML-DSA-65 JWK", signature.AlgorithmMLDSA65, "JsonWebKey2020", "", ""},
+		{"ML-DSA-87 JWK", signature.AlgorithmMLDSA87, "JsonWebKey2020", "", ""},
+		{"ML-DSA-65 suite-form type", signature.AlgorithmMLDSA65, "ML-DSA-65VerificationKey2020", "", ""},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -142,6 +149,9 @@ func TestKeyBinder_BindsDeclaredKeyMaterial(t *testing.T) {
 		{"secp256k1", signature.AlgorithmES256K, "EcdsaSecp256k1VerificationKey2019", "compressed", "z"},
 		{"PS384", signature.AlgorithmPS384, "JsonWebKey2020", "", ""},
 		{"RS256", signature.AlgorithmRS256, "RsaVerificationKey2018", "", ""},
+		{"ML-DSA-44", signature.AlgorithmMLDSA44, "JsonWebKey2020", "", ""},
+		{"ML-DSA-65", signature.AlgorithmMLDSA65, "JsonWebKey2020", "", ""},
+		{"ML-DSA-87", signature.AlgorithmMLDSA87, "JsonWebKey2020", "", ""},
 	}
 	for _, tc := range cases {
 		tc := tc

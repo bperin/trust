@@ -48,6 +48,13 @@ var rsaKeyAlgorithms = []signature.Algorithm{
 	signature.AlgorithmRS512,
 }
 
+// mldsaKeyAlgorithms are the ML-DSA parameter sets an AKP JWK can declare.
+var mldsaKeyAlgorithms = []signature.Algorithm{
+	signature.AlgorithmMLDSA44,
+	signature.AlgorithmMLDSA65,
+	signature.AlgorithmMLDSA87,
+}
+
 // suiteKeyAlgorithms maps a verification-method suite name to the
 // algorithms it declares; an empty list constrains the key material not at all.
 var suiteKeyAlgorithms = map[string][]signature.Algorithm{
@@ -276,42 +283,69 @@ func algorithmsForJWK(member map[string]any) ([]signature.Algorithm, error) {
 	kty, _ := member["kty"].(string)
 	crv, _ := member["crv"].(string)
 	name, hasAlg := member["alg"].(string)
-
-	one := func(alg signature.Algorithm) ([]signature.Algorithm, error) {
-		if hasAlg && name != alg.JOSE() {
-			return nil, fmt.Errorf("%w: JWK alg %q contradicts kty %q crv %q", ErrKeyBinding, name, kty, crv)
-		}
-		return []signature.Algorithm{alg}, nil
-	}
 	switch kty {
 	case "OKP":
 		if crv != "Ed25519" {
 			return nil, fmt.Errorf("%w: JWK crv %q is not a signing key", ErrKeyBinding, crv)
 		}
-		return one(signature.AlgorithmEdDSA)
+		return oneAlgorithm(kty, crv, name, hasAlg, signature.AlgorithmEdDSA)
 	case "EC":
-		switch crv {
-		case "P-256":
-			return one(signature.AlgorithmES256)
-		case "P-384":
-			return one(signature.AlgorithmES384)
-		case "secp256k1":
-			return one(signature.AlgorithmES256K)
-		default:
-			return nil, fmt.Errorf("%w: JWK crv %q is unsupported", ErrKeyBinding, crv)
-		}
+		return ecAlgorithmsForCurve(kty, crv, name, hasAlg)
 	case "RSA":
-		if !hasAlg {
-			return rsaKeyAlgorithms, nil
-		}
-		alg, ok := signature.AlgorithmForJOSE(name)
-		if !ok || !containsAlgorithm(rsaKeyAlgorithms, alg) {
-			return nil, fmt.Errorf("%w: JWK alg %q is not an RSA signing algorithm", ErrKeyBinding, name)
-		}
-		return []signature.Algorithm{alg}, nil
+		return rsaAlgorithmsForJWK(name, hasAlg)
+	case "AKP":
+		return akpAlgorithmsForJWK(name, hasAlg)
 	default:
 		return nil, fmt.Errorf("%w: JWK kty %q is unsupported", ErrKeyBinding, kty)
 	}
+}
+
+// oneAlgorithm checks an optional alg against the single algorithm a key type declares.
+func oneAlgorithm(kty, crv, name string, hasAlg bool, alg signature.Algorithm) ([]signature.Algorithm, error) {
+	if hasAlg && name != alg.JOSE() {
+		return nil, fmt.Errorf("%w: JWK alg %q contradicts kty %q crv %q", ErrKeyBinding, name, kty, crv)
+	}
+	return []signature.Algorithm{alg}, nil
+}
+
+// ecAlgorithmsForCurve resolves a JWK EC curve to its single algorithm.
+func ecAlgorithmsForCurve(kty, crv, name string, hasAlg bool) ([]signature.Algorithm, error) {
+	var alg signature.Algorithm
+	switch crv {
+	case "P-256":
+		alg = signature.AlgorithmES256
+	case "P-384":
+		alg = signature.AlgorithmES384
+	case "secp256k1":
+		alg = signature.AlgorithmES256K
+	default:
+		return nil, fmt.Errorf("%w: JWK crv %q is unsupported", ErrKeyBinding, crv)
+	}
+	return oneAlgorithm(kty, crv, name, hasAlg, alg)
+}
+
+// rsaAlgorithmsForJWK resolves an RSA JWK's optional alg against the RSA schemes.
+func rsaAlgorithmsForJWK(name string, hasAlg bool) ([]signature.Algorithm, error) {
+	if !hasAlg {
+		return rsaKeyAlgorithms, nil
+	}
+	alg, ok := signature.AlgorithmForJOSE(name)
+	if !ok || !containsAlgorithm(rsaKeyAlgorithms, alg) {
+		return nil, fmt.Errorf("%w: JWK alg %q is not an RSA signing algorithm", ErrKeyBinding, name)
+	}
+	return []signature.Algorithm{alg}, nil
+}
+
+// akpAlgorithmsForJWK resolves a required AKP alg against the ML-DSA parameter sets.
+func akpAlgorithmsForJWK(name string, hasAlg bool) ([]signature.Algorithm, error) {
+	if !hasAlg {
+		return nil, fmt.Errorf("%w: JWK kty \"AKP\" requires alg", ErrKeyBinding)
+	}
+	alg, ok := signature.AlgorithmForJOSE(name)
+	if !ok || !containsAlgorithm(mldsaKeyAlgorithms, alg) {
+		return nil, fmt.Errorf("%w: JWK alg %q is not an ML-DSA signing algorithm", ErrKeyBinding, name)
+	}
+	return []signature.Algorithm{alg}, nil
 }
 
 // jwkWithAlg returns a JWK carrying the resolved alg, leaving the original
