@@ -7,7 +7,7 @@ consume them. One page; the detailed decisions live in `docs/adr/` and `docs/pla
 
 | Plane | Question | Owner |
 | --- | --- | --- |
-| **Identity** | *who are you?* | login/signup, passkeys, sessions — `auth/password`, `auth/session`, `auth/oauth`, `auth/webauthn` (planned) |
+| **Identity** | *who are you?* | login/signup, passkeys, sessions — `auth/password`, `auth/session`, `auth/oauth`, `auth/webauthn` |
 | **Authority** | *what may you do, and from whom?* | `authority`, `delegation`, `verification`, `auth/httpauth` — **separate from login** |
 
 An *agent* need not log in. It holds a **signed `Authority`** (the "this is who I am, this is what I may do,

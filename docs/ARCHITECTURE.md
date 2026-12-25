@@ -22,6 +22,7 @@ flowchart TD
 | `crypto/hash` | Provides SHA-2, SHA-3, Keccak, and BLAKE3 digests. |
 | `crypto/hkdf` | Provides HKDF-SHA256 derivation. |
 | `crypto/mlkem` | Binds all three FIPS 203 parameter sets to one CIRCL backend and uses 64-byte private-key seeds. |
+| `crypto/mldsa` | Binds ML-DSA-44/65/87 (FIPS 204) to CIRCL and signs and verifies with 32-byte seeds. |
 | `crypto/rand` | Generates cryptographically secure random bytes. |
 | `crypto/rsa` | Signs and verifies RSA-PSS and PKCS#1 v1.5 signatures. |
 | `crypto/secp256k1` | Signs, verifies, and recovers secp256k1 keys. |
@@ -55,10 +56,12 @@ The post-quantum APIs operate on explicitly selected raw keys, messages, and cip
 | --- | --- |
 | `auth/claims` | Signs and verifies JWT claims and enforces claim policies. |
 | `auth/httpauth` | Extracts Bearer tokens, signs/verifies local EdDSA dev JWTs, and wraps HTTP methods with role policy middleware. |
+| `auth/httpauthadmin` | Serves the embeddable roles × capabilities admin UI over a consumer-supplied Store. |
 | `auth/oauth` | Handles authorization-code token exchange, PKCE, and token issuance. |
 | `auth/password` | Hashes and verifies passwords. |
 | `auth/session` | Manages session lifecycle and cookies. |
 | `auth/token` | Generates opaque tokens and hashes them for storage. |
+| `auth/webauthn` | Verifies WebAuthn passkey registration and assertion responses. |
 | `chain/abi` | Encodes and decodes Ethereum ABI arguments and calls. |
 | `chain/broadcast` | Estimates fees and submits prepared transactions. |
 | `chain/commitment` | Publishes commitments and verifies chain anchors. |

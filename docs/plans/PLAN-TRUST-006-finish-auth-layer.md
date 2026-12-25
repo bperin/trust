@@ -14,10 +14,10 @@ Close the remaining gaps between shipped `trust@v0.7.0` and the "first" the auth
 
 ## Work
 
-- **T1 — Parent-child key hierarchy** (from PLAN-TRUST-003 T3). Owned `authority/` + `delegation/` + `kms/`. Org root → operational key → agent key: `Derive` a depth-limited chain, rotate the root, revoke a parent → child rejected. Done when race tests cover a three-level chain + rotation + revoked-parent rejection.
-- **T2 — ML-DSA wire follow-ons** (from PLAN-TRUST-005). Owned `verification/binder_algorithm.go`, `identity/did/`, `identity/jwk/`. DID binder accepts AKP (`kty=7`) + a DID verification method for ML-DSA; JWS/COSE ML-DSA sign/verify (custom — jwx/go-cose lack it). Done when an ML-DSA-signed authority chain verifies end-to-end through `Engine.Verify` with `WithRequireIdentity`.
-- **T3 — X.509→authority bridge** (from PLAN-TRUST-004 T4). Owned `verification/`. Tie leaf X.509 key/EKU/SAN to `Authority.Subject`/`Proof.KeyID`. Done when a cert-bearing authority verifies and a mismatched cert is rejected.
-- **T4 — Passkeys (WebAuthn)** (from PLAN-TRUST-003 T2). Owned `auth/webauthn/`. Challenge-response registration + authentication. Done when round-trip + negative tests pass.
+- [x] **T1 — Parent-child key hierarchy** — `9ccc04f`: `delegation.DeriveSigned` / `Chain` (root→leaf) / `Rotate` + `Chain.Rotate`; `verification/key_hierarchy_test.go` (three-level chain verifies via `Engine.Verify`, rotation, revoked hop, wrong signer).
+- [x] **T2 — ML-DSA wire follow-ons** — `89aac5b` (DID binder accepts AKP `kty=7`; ML-DSA chains verify end-to-end with `WithRequireIdentity`) + `f306013` (ML-DSA JWS + COSE sign/verify, custom adapter).
+- [x] **T3 — X.509→authority bridge** — `12a074f`: `CheckX509Binding` (CheckID 15, `x509_binding`), `Inputs.X509` identity (VerifyPath + leaf key ↔ root hop key + SAN = root Subject), `WithRequireIdentity` satisfied by DID or X.509.
+- [x] **T4 — Passkeys (WebAuthn)** — `auth/webauthn`: `RelyingParty`/`Credential`/`RegistrationResponse`/`AssertionResponse`, `NewChallenge`, `VerifyRegistration` (CBOR attestation, COSE ES256/EdDSA key), `VerifyAssertion` (signature over authData ‖ SHA-256(clientDataJSON), sign-count rollback).
 - **T5 — Docs site (MkDocs Material) + dashboard docs** — `docs/WIKI.md` + `mkdocs.yml` (MkDocs Material 9.8.3; `make docs` / `make docs-serve`; strict build passes → `site/`). Generated site replaces the hand-maintained wiki; `docs/index.md` is the landing page. **Done 2026-12-25.**
 
 ## Reuse-before-write
