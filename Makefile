@@ -23,7 +23,7 @@ GO_HYGIENE_ARCH := $(shell uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 GO_HYGIENE_ASSET := go-hygiene_$(GO_HYGIENE_VERSION)_$(GO_HYGIENE_OS)_$(GO_HYGIENE_ARCH).tar.gz
 GO_HYGIENE_URL := https://github.com/bperin/go-hygiene/releases/download/$(GO_HYGIENE_VERSION)/$(GO_HYGIENE_ASSET)
 
-.PHONY: all build test vet check-skills help ensure-hygiene hygiene hygiene-jev
+.PHONY: all build test vet fuzz property check-skills help ensure-hygiene hygiene hygiene-jev
 
 all: build
 
@@ -32,6 +32,8 @@ help:
 	@echo "make build             Build all packages"
 	@echo "make test              Run Go tests with race detector"
 	@echo "make vet               Run go vet"
+	@echo "make fuzz              Fuzz JWK/DID parsers (bounded)"
+	@echo "make property          Run gopter property tests"
 	@echo "make check-skills      Verify required skills exist under SKILLS_HOME"
 	@echo "make ensure-hygiene    Download pinned go-hygiene binary from GitHub releases"
 	@echo "make hygiene           Run go-hygiene check (baseline findings; no --fail-solid)"
@@ -45,6 +47,13 @@ test:
 
 vet:
 	go vet ./...
+
+fuzz:
+	go test -fuzz=FuzzPublicFromJWK -fuzztime=20s ./identity/jwk/
+	go test -fuzz=FuzzUnmarshalPrivate -fuzztime=20s ./identity/jwk/
+
+property:
+	go test -run 'TestProperty' -race ./crypto/ed25519/...
 
 ensure-hygiene:
 	@if [ ! -x "$(GO_HYGIENE)" ]; then \
