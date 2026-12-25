@@ -21,7 +21,7 @@ var (
 	ErrInvalidCapability         = errors.New("httpauth: invalid capability string")
 )
 
-// CompileAuthority flattens roleNames into an unsigned authority grant with expanded capabilities.
+// CompileAuthority unions the explicit capabilities of roleNames into an unsigned authority grant with expanded capabilities.
 func CompileAuthority(roles *RoleSet, roleNames []string, catalog CapabilityCatalog, grant authority.Authority) (authority.Authority, error) {
 	if roles == nil {
 		return authority.Authority{}, ErrUnknownRole
@@ -35,7 +35,7 @@ func CompileAuthority(roles *RoleSet, roleNames []string, catalog CapabilityCata
 		}
 	}
 	expanded := make(map[authority.Capability]struct{})
-	for _, capability := range roles.Capabilities(roleNames...) {
+	for _, capability := range roles.capabilitiesFor(roleNames) {
 		if err := expandCapability(capability, catalog, expanded); err != nil {
 			return authority.Authority{}, err
 		}
