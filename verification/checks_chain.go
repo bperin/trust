@@ -124,9 +124,12 @@ func checkRevocation(ctx *checkContext) error {
 	return nil
 }
 
-// checkIdentity resolves the root authority subject's DID; no resolver → pass.
+// checkIdentity resolves the root authority subject's DID; a missing resolver passes unless identity is required.
 func checkIdentity(ctx *checkContext) error {
 	if ctx.in.IdentityResolver == nil {
+		if ctx.e.requireIdentity {
+			return fmt.Errorf("verification: identity: %w", ErrIdentityRequired)
+		}
 		return nil
 	}
 	root := ctx.in.Chain[len(ctx.in.Chain)-1].Authority

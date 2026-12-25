@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/asn1"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -43,6 +44,40 @@ func validateCurveHash(curve elliptic.Curve, hash crypto.Hash) error {
 		return fmt.Errorf("%w: hash not available", ErrUnsupportedHash)
 	}
 	return nil
+}
+
+// ecdsaASN1 is the DER SEQUENCE of an ECDSA signature's R and S integers.
+type ecdsaASN1 struct {
+	R, S *big.Int
+}
+
+// lowS reports whether a DER-encoded signature is low-S canonical.
+func lowS(signature []byte, n *big.Int) bool {
+	var sig ecdsaASN1
+	rest, err := asn1.Unmarshal(signature, &sig)
+	if err != nil || len(rest) != 0 || sig.S == nil {
+		return false
+	}
+	return sig.S.Cmp(new(big.Int).Rsh(n, 1)) <= 0
+}
+
+// normalizeLowS rewrites a DER-encoded signature to its low-S form.
+func normalizeLowS(signature []byte, n *big.Int) ([]byte, error) {
+	var sig ecdsaASN1
+	rest, err := asn1.Unmarshal(signature, &sig)
+	if err != nil {
+		return nil, fmt.Errorf("ecdsa: decode signature: %w", err)
+	}
+	if len(rest) != 0 {
+		return nil, fmt.Errorf("ecdsa: decode signature: trailing data")
+	}
+	if sig.S == nil {
+		return nil, fmt.Errorf("ecdsa: decode signature: missing S")
+	}
+	if sig.S.Cmp(new(big.Int).Rsh(n, 1)) > 0 {
+		sig.S.Sub(n, sig.S)
+	}
+	return asn1.Marshal(sig)
 }
 
 // PrivateKey is an ECDSA private key per [FIPS 186-4]. The curve
@@ -128,15 +163,22 @@ func (priv *PrivateKey) Sign(message []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ecdsa: sign failed: %w", err)
 	}
+	sig, err = normalizeLowS(sig, priv.key.Curve.Params().N)
+	if err != nil {
+		return nil, fmt.Errorf("ecdsa: sign failed: %w", err)
+	}
 	return sig, nil
 }
 
 // Verify checks an ECDSA signature against message using this public
 // key. Returns true if valid, false otherwise. The message is hashed
 // with the bound hash. Signature must be DER-encoded. Returns false if
-// the underlying key is nil.
+// the underlying key is nil or the signature is high-S.
 func (pub *PublicKey) Verify(signature, message []byte) bool {
 	if pub.key == nil {
+		return false
+	}
+	if !lowS(signature, pub.key.Curve.Params().N) {
 		return false
 	}
 	h := pub.hash.New()

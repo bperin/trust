@@ -74,7 +74,7 @@ func pooledRSAKey(t *testing.T, alg Algorithm) keyPair {
 	return keyPair{}
 }
 
-// TestLocalSigner_RoundTrip verifies that for every registered
+// TestLocalSigner_RoundTrip verifies that for every signable registered
 // algorithm a LocalSigner (1) exposes the correct concrete trust
 // public-key type and (2) produces a signature that Verify accepts.
 func TestLocalSigner_RoundTrip(t *testing.T) {
@@ -122,13 +122,6 @@ func TestLocalSigner_RoundTrip(t *testing.T) {
 			alg:     AlgorithmPS256,
 			keyPair: func(t *testing.T) keyPair { return pooledRSAKey(t, AlgorithmPS256) },
 			wantPub: reflect.TypeOf((*rsa.PSSPublicKey)(nil)),
-		},
-		{
-			// RSA PKCS#1 v1.5 SHA-256 — [RFC 8017] §8.2.
-			name:    "RS256/RSA-PKCS1-SHA256",
-			alg:     AlgorithmRS256,
-			keyPair: func(t *testing.T) keyPair { return pooledRSAKey(t, AlgorithmRS256) },
-			wantPub: reflect.TypeOf((*rsa.PKCS1PublicKey)(nil)),
 		},
 	}
 

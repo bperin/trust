@@ -22,6 +22,7 @@ require (
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/fxamacker/cbor/v2 v2.10.0
+	github.com/leanovate/gopter v0.2.11
 	github.com/lestrrat-go/jwx/v3 v3.3.0
 	github.com/veraison/go-cose v1.3.0
 	github.com/zeebo/blake3 v0.2.4

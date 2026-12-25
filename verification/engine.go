@@ -13,6 +13,7 @@ type Engine struct {
 	clock             func() time.Time
 	binder            KeyBinder
 	commitmentChecker CommitmentChecker
+	requireIdentity   bool
 	checks            []checkSpec
 }
 
@@ -51,6 +52,7 @@ var checkPrerequisites = map[CheckID][]CheckID{
 	CheckEvidence:       {CheckStructural},
 	CheckProvenance:     {CheckStructural},
 	CheckCommitment:     {CheckStructural},
+	CheckSingleUse:      {CheckStructural},
 }
 
 // Verify runs the offline pipeline; errors are programmer errors only — trust failures land in Result.Failures.

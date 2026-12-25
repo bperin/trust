@@ -111,7 +111,7 @@ func eatClaims(att *Attestation) (map[int64]any, error) {
 		evidenceBytes[i] = b
 	}
 
-	return map[int64]any{
+	claims := map[int64]any{
 		ClaimIssuer:            att.Issuer,
 		ClaimExpiry:            att.Validity.NotAfter.Unix(),
 		ClaimNotBefore:         att.Validity.NotBefore.Unix(),
@@ -125,7 +125,11 @@ func eatClaims(att *Attestation) (map[int64]any, error) {
 		labelSigningKeyVersion: int64(att.SigningKeyVersion),
 		labelAlgorithm:         att.Algorithm.COSE(),
 		labelStatus:            int64(att.Status),
-	}, nil
+	}
+	if len(att.Nonce) > 0 {
+		claims[ClaimNonce] = att.Nonce
+	}
+	return claims, nil
 }
 
 // attFromClaims decodes a claim map into an Attestation; requires iss
@@ -177,6 +181,13 @@ func attFromClaims(claims map[int64]any) (*Attestation, error) {
 			return nil, fmt.Errorf("%w: status: %v", ErrInvalidClaims, err)
 		}
 		att.Status = statusFromInt64(n)
+	}
+	if v, ok := claims[ClaimNonce]; ok {
+		b, ok := v.([]byte)
+		if !ok {
+			return nil, fmt.Errorf("%w: nonce is not a byte string", ErrInvalidClaims)
+		}
+		att.Nonce = b
 	}
 	if err := jsonClaim(claims, labelCapability, &att.Capability); err != nil {
 		return nil, err

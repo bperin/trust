@@ -7,6 +7,7 @@ import (
 
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/crypto/x25519"
@@ -60,14 +61,14 @@ func algForPublicKey(key crypto.PublicKey) Algorithm {
 	return alg
 }
 
-// Sign produces a signature over msg using the given algorithm and
-// private key. It returns ErrAlgorithmNotRegistered if the algorithm
-// has no registration, or ErrAlgMismatch if the key type does not
-// match the algorithm.
+// Sign produces a signature over msg using alg and key; RS256, RS384, and RS512 are verify-only and return ErrSigningDisabled.
 func Sign(alg Algorithm, key crypto.PrivateKey, msg []byte) ([]byte, error) {
 	entry, ok := registry[alg]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrAlgorithmNotRegistered, algName(alg))
+	}
+	if !CanSign(alg) {
+		return nil, fmt.Errorf("%w: %s", ErrSigningDisabled, algName(alg))
 	}
 	return entry.sign(key, msg)
 }
@@ -95,6 +96,8 @@ func AlgorithmForPrivateKey(key crypto.PrivateKey) (Algorithm, error) {
 		return AlgorithmES256K, nil
 	case *ecdsa.PrivateKey:
 		return ecdsaAlgForCurve(k.Curve())
+	case *mldsa.PrivateKey:
+		return mldsaAlgForParameterSet(k.ParameterSet())
 	case *rsa.PSSPrivateKey:
 		return rsaPSSAlgForHash(k.Public().Hash())
 	case *rsa.PKCS1PrivateKey:
@@ -117,6 +120,8 @@ func AlgorithmForPublicKey(key crypto.PublicKey) (Algorithm, error) {
 		return AlgorithmES256K, nil
 	case *ecdsa.PublicKey:
 		return ecdsaAlgForCurve(k.Curve())
+	case *mldsa.PublicKey:
+		return mldsaAlgForParameterSet(k.ParameterSet())
 	case *rsa.PSSPublicKey:
 		return rsaPSSAlgForHash(k.Hash())
 	case *rsa.PKCS1PublicKey:
@@ -137,6 +142,20 @@ func ecdsaAlgForCurve(curve elliptic.Curve) (Algorithm, error) {
 		return AlgorithmES384, nil
 	default:
 		return 0, fmt.Errorf("%w: unsupported ECDSA curve", ErrUnsupportedAlgorithm)
+	}
+}
+
+// mldsaAlgForParameterSet maps an ML-DSA parameter set to the canonical Algorithm.
+func mldsaAlgForParameterSet(params mldsa.ParameterSet) (Algorithm, error) {
+	switch params {
+	case mldsa.ParameterSet44:
+		return AlgorithmMLDSA44, nil
+	case mldsa.ParameterSet65:
+		return AlgorithmMLDSA65, nil
+	case mldsa.ParameterSet87:
+		return AlgorithmMLDSA87, nil
+	default:
+		return 0, fmt.Errorf("%w: unsupported ML-DSA parameter set %d", ErrUnsupportedAlgorithm, int(params))
 	}
 }
 

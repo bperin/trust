@@ -24,6 +24,7 @@ func TestCheckIDValues(t *testing.T) {
 		{"CheckEvidence", CheckEvidence, 11},
 		{"CheckProvenance", CheckProvenance, 12},
 		{"CheckCommitment", CheckCommitment, 13},
+		{"CheckSingleUse", CheckSingleUse, 14},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -52,6 +53,7 @@ func TestCheckIDString(t *testing.T) {
 		{CheckEvidence, "evidence"},
 		{CheckProvenance, "provenance"},
 		{CheckCommitment, "commitment"},
+		{CheckSingleUse, "single_use"},
 	}
 	seen := make(map[string]CheckID, len(tests))
 	for _, tt := range tests {
@@ -75,7 +77,7 @@ func TestCheckIDString(t *testing.T) {
 }
 
 func TestCheckIDStringUnknown(t *testing.T) {
-	for _, id := range []CheckID{0, -1, 14, 99} {
+	for _, id := range []CheckID{0, -1, 15, 99} {
 		if got := id.String(); got != "unknown" {
 			t.Errorf("CheckID(%d).String() = %q, want %q", int(id), got, "unknown")
 		}

@@ -47,6 +47,9 @@ func TestInputsOptionalFields(t *testing.T) {
 	if in.Commitments != nil {
 		t.Fatalf("Commitments: got %v, want nil (optional)", in.Commitments)
 	}
+	if in.SpentChecker != nil {
+		t.Fatalf("SpentChecker: got %v, want nil (optional)", in.SpentChecker)
+	}
 	if !in.Now.IsZero() {
 		t.Fatalf("Now: got %v, want zero (resolved by engine)", in.Now)
 	}
@@ -76,6 +79,9 @@ func TestInputsZeroValue(t *testing.T) {
 	}
 	if in.Commitments != nil {
 		t.Fatalf("Commitments: got %v, want nil", in.Commitments)
+	}
+	if in.SpentChecker != nil {
+		t.Fatalf("SpentChecker: got %v, want nil", in.SpentChecker)
 	}
 	if !in.Now.IsZero() {
 		t.Fatalf("Now: got %v, want zero", in.Now)
@@ -118,6 +124,7 @@ func TestInputsOptionalFieldsSettable(t *testing.T) {
 		KeyVersions:      []KeyVersion{{Version: 1, BoundAt: time.Unix(1, 0).UTC()}},
 		Evidence:         map[string][]byte{"deadbeef": {0x01}},
 		Commitments:      []CommitmentProof{},
+		SpentChecker:     &fakeSpentChecker{},
 		Now:              time.Unix(1, 0).UTC(),
 	}
 	if in.IdentityResolver == nil {
@@ -131,6 +138,9 @@ func TestInputsOptionalFieldsSettable(t *testing.T) {
 	}
 	if in.Commitments == nil {
 		t.Fatal("Commitments: got nil, want set")
+	}
+	if in.SpentChecker == nil {
+		t.Fatal("SpentChecker: got nil, want set")
 	}
 	if in.Now.IsZero() {
 		t.Fatal("Now: got zero, want set")

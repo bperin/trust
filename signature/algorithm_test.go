@@ -24,6 +24,9 @@ func TestAlgorithmJOSEProjections(t *testing.T) {
 		{"RS256", AlgorithmRS256, "RS256"},
 		{"RS384", AlgorithmRS384, "RS384"},
 		{"RS512", AlgorithmRS512, "RS512"},
+		{"ML-DSA-44", AlgorithmMLDSA44, "ML-DSA-44"},
+		{"ML-DSA-65", AlgorithmMLDSA65, "ML-DSA-65"},
+		{"ML-DSA-87", AlgorithmMLDSA87, "ML-DSA-87"},
 	}
 
 	for _, tt := range tests {
@@ -55,6 +58,9 @@ func TestAlgorithmCOSEProjections(t *testing.T) {
 		{"RS256", AlgorithmRS256, -257},
 		{"RS384", AlgorithmRS384, -258},
 		{"RS512", AlgorithmRS512, -259},
+		{"ML-DSA-44", AlgorithmMLDSA44, -48},
+		{"ML-DSA-65", AlgorithmMLDSA65, -49},
+		{"ML-DSA-87", AlgorithmMLDSA87, -50},
 	}
 
 	for _, tt := range tests {
@@ -85,6 +91,9 @@ func TestAlgorithmForJOSE(t *testing.T) {
 		{"RS256", AlgorithmRS256, true},
 		{"RS384", AlgorithmRS384, true},
 		{"RS512", AlgorithmRS512, true},
+		{"ML-DSA-44", AlgorithmMLDSA44, true},
+		{"ML-DSA-65", AlgorithmMLDSA65, true},
+		{"ML-DSA-87", AlgorithmMLDSA87, true},
 		{"nonsense", 0, false},
 		{"", 0, false},
 	}
@@ -120,6 +129,9 @@ func TestAlgorithmForCOSE(t *testing.T) {
 		{-257, AlgorithmRS256, true},
 		{-258, AlgorithmRS384, true},
 		{-259, AlgorithmRS512, true},
+		{-48, AlgorithmMLDSA44, true},
+		{-49, AlgorithmMLDSA65, true},
+		{-50, AlgorithmMLDSA87, true},
 		{999, 0, false},
 		{0, 0, false},
 	}

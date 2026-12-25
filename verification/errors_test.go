@@ -25,11 +25,13 @@ var trustSentinels = []struct {
 	{"ErrSuperseded", ErrSuperseded},
 	{"ErrKeyVersionSuperseded", ErrKeyVersionSuperseded},
 	{"ErrIdentityUnresolved", ErrIdentityUnresolved},
+	{"ErrIdentityRequired", ErrIdentityRequired},
 	{"ErrKeyBinding", ErrKeyBinding},
 	{"ErrEvidenceIntegrity", ErrEvidenceIntegrity},
 	{"ErrProvenanceMismatch", ErrProvenanceMismatch},
 	{"ErrCommitmentInvalid", ErrCommitmentInvalid},
 	{"ErrStructural", ErrStructural},
+	{"ErrReplay", ErrReplay},
 }
 
 var programmerSentinels = []struct {

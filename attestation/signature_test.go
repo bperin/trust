@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto"
 	"crypto/elliptic"
+	"crypto/rand"
+	stdrsa "crypto/rsa"
 	"errors"
 	"testing"
 	"time"
@@ -72,6 +74,56 @@ func generateSigKeyPair(t *testing.T, alg signature.Algorithm) sigKeyPair {
 	}
 }
 
+// legacyRSASignature signs digest with the stdlib RSA PKCS#1 v1.5 primitive
+// directly, hashing it with the key's bound hash. RS256/384/512 are
+// verify-only in the signature package, so tests produce old RS* signatures
+// here instead of through signature.NewLocalSigner or signature.Sign.
+func legacyRSASignature(t *testing.T, priv crypto.PrivateKey, digest []byte) []byte {
+	t.Helper()
+	key, ok := priv.(*rsa.PKCS1PrivateKey)
+	if !ok {
+		t.Fatalf("legacyRSASignature: key = %T, want *rsa.PKCS1PrivateKey", priv)
+	}
+	hash := key.Hash()
+	h := hash.New()
+	h.Write(digest)
+	sig, err := stdrsa.SignPKCS1v15(rand.Reader, key.StdKey(), hash, h.Sum(nil))
+	if err != nil {
+		t.Fatalf("legacyRSASignature: SignPKCS1v15: %v", err)
+	}
+	return sig
+}
+
+// legacyRSASigner is a test-only signature.Signer for the verify-only RS*
+// algorithms. It signs through legacyRSASignature, never signature.Sign.
+type legacyRSASigner struct {
+	t    *testing.T
+	priv crypto.PrivateKey
+	pub  crypto.PublicKey
+}
+
+var _ signature.Signer = (*legacyRSASigner)(nil)
+
+func (s *legacyRSASigner) PublicKey(context.Context) (crypto.PublicKey, error) { return s.pub, nil }
+
+func (s *legacyRSASigner) Sign(_ context.Context, digest []byte) ([]byte, error) {
+	return legacyRSASignature(s.t, s.priv, digest), nil
+}
+
+// testSigner returns a LocalSigner for signable algorithms and a test-only
+// legacy crypto/rsa signer for the verify-only RS* keys.
+func testSigner(t *testing.T, kp sigKeyPair) signature.Signer {
+	t.Helper()
+	if key, ok := kp.priv.(*rsa.PKCS1PrivateKey); ok {
+		return &legacyRSASigner{t: t, priv: key, pub: kp.pub}
+	}
+	signer, err := signature.NewLocalSigner(kp.priv)
+	if err != nil {
+		t.Fatalf("NewLocalSigner(%s): %v", kp.alg.JOSE(), err)
+	}
+	return signer
+}
+
 // mockSigner is a test-only signature.Signer backed by a fixed
 // public key and a canned signature. It proves SignAttestation
 // depends on the Signer interface alone — never on a concrete key
@@ -85,9 +137,10 @@ func (m *mockSigner) PublicKey(context.Context) (crypto.PublicKey, error) { retu
 func (m *mockSigner) Sign(context.Context, []byte) ([]byte, error)        { return m.sig, nil }
 
 // TestSignVerify_RoundTrip verifies that for every registered
-// algorithm a LocalSigner-signed attestation verifies against its
-// public key, that the recorded algorithm matches the signer's key,
-// and that signing leaves the canonical hash unchanged.
+// algorithm a signed attestation verifies against its public key,
+// that the recorded algorithm matches the signer's key, and that
+// signing leaves the canonical hash unchanged. The verify-only RS*
+// case signs through a test-only crypto/rsa PKCS#1 helper.
 func TestSignVerify_RoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -114,10 +167,7 @@ func TestSignVerify_RoundTrip(t *testing.T) {
 			t.Parallel()
 
 			kp := generateSigKeyPair(t, tt.alg)
-			signer, err := signature.NewLocalSigner(kp.priv)
-			if err != nil {
-				t.Fatalf("NewLocalSigner: %v", err)
-			}
+			signer := testSigner(t, kp)
 
 			att := testAttestation(t)
 			att.Signature = []byte{0xde, 0xad} // stale signature to clear
@@ -376,10 +426,7 @@ func TestSignAttestation_DistinctAlgorithms(t *testing.T) {
 	seen := make(map[signature.Algorithm]bool, len(algs))
 	for _, alg := range algs {
 		kp := generateSigKeyPair(t, alg)
-		signer, err := signature.NewLocalSigner(kp.priv)
-		if err != nil {
-			t.Fatalf("NewLocalSigner(%s): %v", alg.JOSE(), err)
-		}
+		signer := testSigner(t, kp)
 		att := testAttestation(t)
 		if err := SignAttestation(context.Background(), att, signer, "k"); err != nil {
 			t.Fatalf("SignAttestation(%s): %v", alg.JOSE(), err)

@@ -2,6 +2,7 @@ package jwkutil
 
 import (
 	"crypto"
+	"crypto/elliptic"
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
@@ -196,7 +197,7 @@ func Sign(payload []byte, key crypto.PrivateKey, opts SignOptions) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("jws sign: %w", err)
 	}
-	return string(token), nil
+	return normalizeSignedToken(string(token), keyAlg)
 }
 
 // signSecp256k1 signs a JWS using the existing trust signature.Sign path
@@ -284,6 +285,68 @@ func ecdsaSize(alg signature.Algorithm) int {
 	default:
 		return 0
 	}
+}
+
+// ecdsaOrder returns the ECDSA group order for alg, or nil.
+func ecdsaOrder(alg signature.Algorithm) *big.Int {
+	switch alg {
+	case signature.AlgorithmES256:
+		return elliptic.P256().Params().N
+	case signature.AlgorithmES384:
+		return elliptic.P384().Params().N
+	default:
+		return nil
+	}
+}
+
+// hasHighS reports whether a fixed-width R||S signature is high-S.
+func hasHighS(alg signature.Algorithm, sig []byte) bool {
+	size := ecdsaSize(alg)
+	order := ecdsaOrder(alg)
+	if size == 0 || order == nil || len(sig) != 2*size {
+		return false
+	}
+	s := new(big.Int).SetBytes(sig[size:])
+	return s.Cmp(new(big.Int).Rsh(order, 1)) > 0
+}
+
+// normalizeFixedLowS rewrites a fixed-width R||S signature to low-S.
+func normalizeFixedLowS(alg signature.Algorithm, sig []byte) ([]byte, error) {
+	size := ecdsaSize(alg)
+	order := ecdsaOrder(alg)
+	if size == 0 || order == nil {
+		return sig, nil
+	}
+	if len(sig) != 2*size {
+		return nil, fmt.Errorf("ECDSA signature length: got %d bytes, want %d", len(sig), 2*size)
+	}
+	s := new(big.Int).SetBytes(sig[size:])
+	if s.Cmp(new(big.Int).Rsh(order, 1)) <= 0 {
+		return sig, nil
+	}
+	out := append([]byte(nil), sig...)
+	new(big.Int).Sub(order, s).FillBytes(out[size:])
+	return out, nil
+}
+
+// normalizeSignedToken rewrites an ES256/ES384 compact JWS to low-S.
+func normalizeSignedToken(token string, alg signature.Algorithm) (string, error) {
+	if ecdsaSize(alg) == 0 {
+		return token, nil
+	}
+	dot := strings.LastIndexByte(token, '.')
+	if dot < 0 {
+		return "", fmt.Errorf("%w: missing signature segment", ErrMalformedJWS)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(token[dot+1:])
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalidSegment, err)
+	}
+	normalized, err := normalizeFixedLowS(alg, sig)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalidSignature, err)
+	}
+	return token[:dot+1] + base64.RawURLEncoding.EncodeToString(normalized), nil
 }
 
 // derToFixed converts a DER-encoded ECDSA signature to the JOSE fixed-width
@@ -430,6 +493,11 @@ func VerifySignature(token string, key crypto.PublicKey, opts VerifyOptions) ([]
 			return nil, ErrInvalidSignature
 		}
 		return parsed.payload, nil
+	}
+
+	// Reject high-S ES256/ES384 signatures as malleable per [EIP-2].
+	if hasHighS(requiredAlg, parsed.signature) {
+		return nil, fmt.Errorf("jws verify: %w: high-S ECDSA signature", ErrInvalidSignature)
 	}
 
 	// All other algorithms: delegate signature verification to jwx/v3/jws.

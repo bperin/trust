@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto"
 	"crypto/elliptic"
+	"crypto/rand"
+	stdrsa "crypto/rsa"
 	"crypto/subtle"
 	"errors"
 	"testing"
@@ -79,9 +81,59 @@ func generateKeyPair(t *testing.T, alg signature.Algorithm) keyPair {
 	}
 }
 
-// TestSignAuthority_Verify_RoundTrip verifies that for every
-// registered algorithm a LocalSigner-signed authority verifies
-// against its public key.
+// legacyRSASignature signs digest with the stdlib RSA PKCS#1 v1.5 primitive
+// directly, hashing it with the key's bound hash. RS256/384/512 are
+// verify-only in the signature package, so tests produce old RS* proofs here
+// instead of through signature.NewLocalSigner or signature.Sign.
+func legacyRSASignature(t *testing.T, priv crypto.PrivateKey, digest []byte) []byte {
+	t.Helper()
+	key, ok := priv.(*rsa.PKCS1PrivateKey)
+	if !ok {
+		t.Fatalf("legacyRSASignature: key = %T, want *rsa.PKCS1PrivateKey", priv)
+	}
+	hash := key.Hash()
+	h := hash.New()
+	h.Write(digest)
+	sig, err := stdrsa.SignPKCS1v15(rand.Reader, key.StdKey(), hash, h.Sum(nil))
+	if err != nil {
+		t.Fatalf("legacyRSASignature: SignPKCS1v15: %v", err)
+	}
+	return sig
+}
+
+// legacyRSASigner is a test-only signature.Signer for the verify-only RS*
+// algorithms. It signs through legacyRSASignature, never signature.Sign.
+type legacyRSASigner struct {
+	t    *testing.T
+	priv crypto.PrivateKey
+	pub  crypto.PublicKey
+}
+
+var _ signature.Signer = (*legacyRSASigner)(nil)
+
+func (s *legacyRSASigner) PublicKey(context.Context) (crypto.PublicKey, error) { return s.pub, nil }
+
+func (s *legacyRSASigner) Sign(_ context.Context, digest []byte) ([]byte, error) {
+	return legacyRSASignature(s.t, s.priv, digest), nil
+}
+
+// testSigner returns a LocalSigner for signable algorithms and a test-only
+// legacy crypto/rsa signer for the verify-only RS* keys.
+func testSigner(t *testing.T, kp keyPair) signature.Signer {
+	t.Helper()
+	if key, ok := kp.priv.(*rsa.PKCS1PrivateKey); ok {
+		return &legacyRSASigner{t: t, priv: key, pub: kp.pub}
+	}
+	signer, err := signature.NewLocalSigner(kp.priv)
+	if err != nil {
+		t.Fatalf("NewLocalSigner(%s): %v", kp.alg.JOSE(), err)
+	}
+	return signer
+}
+
+// TestSignAuthority_Verify_RoundTrip verifies that for every registered
+// algorithm a signed authority verifies against its public key. The
+// verify-only RS* case signs through a test-only crypto/rsa PKCS#1 helper.
 func TestSignAuthority_Verify_RoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -108,10 +160,7 @@ func TestSignAuthority_Verify_RoundTrip(t *testing.T) {
 			t.Parallel()
 
 			kp := generateKeyPair(t, tt.alg)
-			signer, err := signature.NewLocalSigner(kp.priv)
-			if err != nil {
-				t.Fatalf("NewLocalSigner: %v", err)
-			}
+			signer := testSigner(t, kp)
 
 			auth := testAuthority()
 			auth.Proof = Proof{} // start unsigned

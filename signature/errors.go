@@ -1,15 +1,16 @@
 package signature
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
-// ErrUnsupportedAlgorithm is returned when a key type is not
-// recognized by any registered algorithm or is not a signing key
-// (e.g., x25519).
-var ErrUnsupportedAlgorithm = fmt.Errorf("signature: unsupported algorithm")
-
-// ErrAlgorithmNotRegistered is returned when an Algorithm constant
-// has no registered sign/verify implementation.
-var ErrAlgorithmNotRegistered = fmt.Errorf("signature: algorithm not registered")
+// Errors returned by the signature package.
+var (
+	ErrUnsupportedAlgorithm   = errors.New("signature: unsupported algorithm")
+	ErrAlgorithmNotRegistered = errors.New("signature: algorithm not registered")
+	ErrSigningDisabled        = errors.New("signature: signing disabled for RSA-PKCS1 v1.5")
+)
 
 // ErrAlgMismatch is returned when a key is used under an
 // incompatible algorithm. Expected is the key's bound algorithm and

@@ -44,3 +44,10 @@ func WithCommitmentChecker(checker CommitmentChecker) Option {
 		e.commitmentChecker = checker
 	}
 }
+
+// WithRequireIdentity fails identity and key-binding checks when the resolver or key history is missing.
+func WithRequireIdentity() Option {
+	return func(e *Engine) {
+		e.requireIdentity = true
+	}
+}

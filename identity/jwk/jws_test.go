@@ -474,8 +474,21 @@ func TestRFC7515ES256Vector(t *testing.T) {
 	if parsed.alg != "ES256" {
 		t.Errorf("vector alg: got %q, want ES256", parsed.alg)
 	}
+	// RFC 7515 A.3's signature is high-S, which the package now rejects
+	// as malleable. The low-S counterpart must still verify.
+	if !hasHighS(signature.AlgorithmES256, parsed.signature) {
+		t.Fatal("RFC 7515 A.3 vector: expected a high-S signature")
+	}
+	if verifySignature(parsed, key) {
+		t.Errorf("verifySignature with RFC 7515 A.3 high-S vector: got true, want false")
+	}
+	normalized, err := normalizeFixedLowS(signature.AlgorithmES256, parsed.signature)
+	if err != nil {
+		t.Fatalf("normalize RFC 7515 A.3 signature: got error %v, want nil", err)
+	}
+	parsed.signature = normalized
 	if !verifySignature(parsed, key) {
-		t.Errorf("verifySignature with RFC 7515 A.3 vector: got false, want true")
+		t.Errorf("verifySignature with low-S RFC 7515 A.3 vector: got false, want true")
 	}
 
 	// Signing the same payload with the RFC's private key must produce a
@@ -605,12 +618,13 @@ func TestCrossImplementationJWXVector(t *testing.T) {
 			if err != nil {
 				t.Fatalf("jwa.KeyAlgorithmFrom %s: got error %v, want nil", key.alg, err)
 			}
+			sigAlg, ok := signature.AlgorithmForJOSE(key.alg)
+			if !ok {
+				t.Fatalf("AlgorithmForJOSE %s: got ok false, want true", key.alg)
+			}
 
 			// jwx signs directly — no identity/jwk code on the produce side.
-			jwxToken, err := jws.Sign(payload, jws.WithKey(alg, rawPriv))
-			if err != nil {
-				t.Fatalf("jws.Sign %s: got error %v, want nil", key.alg, err)
-			}
+			jwxToken := signJWXLowS(t, payload, alg, rawPriv, sigAlg)
 
 			// identity/jwk verifies the jwx-produced token.
 			got, err := Verify(string(jwxToken), key.pub, VerifyOptions{})
@@ -635,6 +649,26 @@ func TestCrossImplementationJWXVector(t *testing.T) {
 			}
 		})
 	}
+}
+
+// signJWXLowS signs payload with jwx until it emits a low-S ECDSA signature.
+func signJWXLowS(t *testing.T, payload []byte, alg jwa.KeyAlgorithm, rawPriv any, sigAlg signature.Algorithm) []byte {
+	t.Helper()
+	for attempt := 0; attempt < 64; attempt++ {
+		token, err := jws.Sign(payload, jws.WithKey(alg, rawPriv))
+		if err != nil {
+			t.Fatalf("jws.Sign %s: got error %v, want nil", sigAlg.JOSE(), err)
+		}
+		parsed, err := parseCompact(string(token))
+		if err != nil {
+			t.Fatalf("parseCompact jwx token: got error %v, want nil", err)
+		}
+		if !hasHighS(sigAlg, parsed.signature) {
+			return token
+		}
+	}
+	t.Fatalf("jws.Sign %s: could not produce a low-S signature", sigAlg.JOSE())
+	return nil
 }
 
 // verifySignature dispatches signature verification through the

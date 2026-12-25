@@ -16,6 +16,7 @@ import (
 	"github.com/bperin/trust/crypto/ed25519"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
+	"github.com/bperin/trust/signature"
 	"github.com/veraison/go-cose"
 )
 
@@ -291,20 +292,11 @@ func TestCoseCrossImplementation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("cose.NewSigner %s: got error %v, want nil", key.name, err)
 			}
-			gcMsg := cose.UntaggedSign1Message{
-				Headers: cose.Headers{
-					Protected:   cose.ProtectedHeader{},
-					Unprotected: cose.UnprotectedHeader{},
-				},
-				Payload: payload,
+			sigAlg, ok := signature.AlgorithmForCOSE(key.alg)
+			if !ok {
+				t.Fatalf("AlgorithmForCOSE %d: got ok false, want true", key.alg)
 			}
-			if err := gcMsg.Sign(rand.Reader, nil, gcSigner); err != nil {
-				t.Fatalf("go-cose Sign %s: got error %v, want nil", key.name, err)
-			}
-			gcBytes, err := gcMsg.MarshalCBOR()
-			if err != nil {
-				t.Fatalf("go-cose MarshalCBOR %s: got error %v, want nil", key.name, err)
-			}
+			gcBytes := coseSignLowS(t, gcSigner, payload, sigAlg)
 
 			got, err := CoseVerify(gcBytes, key.pub, CoseVerifyOptions{})
 			if err != nil {
@@ -340,6 +332,33 @@ func TestCoseCrossImplementation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// coseSignLowS signs payload with go-cose until it emits a low-S ECDSA signature.
+func coseSignLowS(t *testing.T, signer cose.Signer, payload []byte, sigAlg signature.Algorithm) []byte {
+	t.Helper()
+	for attempt := 0; attempt < 64; attempt++ {
+		msg := cose.UntaggedSign1Message{
+			Headers: cose.Headers{
+				Protected:   cose.ProtectedHeader{},
+				Unprotected: cose.UnprotectedHeader{},
+			},
+			Payload: payload,
+		}
+		if err := msg.Sign(rand.Reader, nil, signer); err != nil {
+			t.Fatalf("go-cose Sign %s: got error %v, want nil", sigAlg.JOSE(), err)
+		}
+		if hasHighS(sigAlg, msg.Signature) {
+			continue
+		}
+		raw, err := msg.MarshalCBOR()
+		if err != nil {
+			t.Fatalf("go-cose MarshalCBOR %s: got error %v, want nil", sigAlg.JOSE(), err)
+		}
+		return raw
+	}
+	t.Fatalf("go-cose Sign %s: could not produce a low-S signature", sigAlg.JOSE())
+	return nil
 }
 
 // TestCoseRFC9052C2 verifies the [RFC 9052] §C.2.1 "Single ECDSA

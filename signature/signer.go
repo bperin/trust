@@ -7,6 +7,7 @@ import (
 
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/crypto/x25519"
@@ -40,9 +41,7 @@ type LocalSigner struct {
 	alg Algorithm
 }
 
-// NewLocalSigner constructs a LocalSigner for the given trust
-// private-key type. It returns an error for a nil key, a
-// non-signing key, or any unrecognized key type.
+// NewLocalSigner constructs a LocalSigner for a signable trust private-key type; RS* keys return ErrSigningDisabled.
 func NewLocalSigner(key crypto.PrivateKey) (*LocalSigner, error) {
 	if key == nil {
 		return nil, fmt.Errorf("signature: NewLocalSigner: nil private key")
@@ -50,6 +49,9 @@ func NewLocalSigner(key crypto.PrivateKey) (*LocalSigner, error) {
 	alg, err := AlgorithmForPrivateKey(key)
 	if err != nil {
 		return nil, fmt.Errorf("signature: NewLocalSigner: %w", err)
+	}
+	if !CanSign(alg) {
+		return nil, fmt.Errorf("signature: NewLocalSigner: %w: %s", ErrSigningDisabled, algName(alg))
 	}
 	pub, err := publicKeyForPrivateKey(key)
 	if err != nil {
@@ -86,6 +88,8 @@ func publicKeyForPrivateKey(key crypto.PrivateKey) (crypto.PublicKey, error) {
 	case *secp256k1.PrivateKey:
 		return k.Public(), nil
 	case *ecdsa.PrivateKey:
+		return k.Public(), nil
+	case *mldsa.PrivateKey:
 		return k.Public(), nil
 	case *rsa.PSSPrivateKey:
 		return k.Public(), nil

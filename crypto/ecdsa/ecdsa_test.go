@@ -6,10 +6,12 @@ import (
 	"crypto/elliptic"
 	"crypto/sha512"
 	"crypto/subtle"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"strings"
 	"testing"
@@ -50,6 +52,50 @@ func TestP384RoundTrip(t *testing.T) {
 
 	if !pub.Verify(sig, msg) {
 		t.Fatal("Verify returned false for valid signature")
+	}
+}
+
+// TestVerifyRejectsHighS verifies high-S signatures are rejected as malleable.
+func TestVerifyRejectsHighS(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		curve elliptic.Curve
+		hash  crypto.Hash
+	}{
+		{"P256", elliptic.P256(), crypto.SHA256},
+		{"P384", elliptic.P384(), crypto.SHA384},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			priv, pub, err := GenerateKey(tt.curve, tt.hash)
+			if err != nil {
+				t.Fatalf("GenerateKey: %v", err)
+			}
+			msg := []byte("malleable signature")
+			sig, err := priv.Sign(msg)
+			if err != nil {
+				t.Fatalf("Sign: %v", err)
+			}
+			var parsed ecdsaASN1
+			if _, err := asn1.Unmarshal(sig, &parsed); err != nil {
+				t.Fatalf("decode signature: %v", err)
+			}
+			high := new(big.Int).Sub(tt.curve.Params().N, parsed.S)
+			if high.Cmp(new(big.Int).Rsh(tt.curve.Params().N, 1)) <= 0 {
+				t.Fatal("signed signature is not low-S")
+			}
+			parsed.S = high
+			highDER, err := asn1.Marshal(parsed)
+			if err != nil {
+				t.Fatalf("marshal high-S signature: %v", err)
+			}
+			if pub.Verify(highDER, msg) {
+				t.Error("Verify accepted a high-S signature")
+			}
+		})
 	}
 }
 
@@ -774,6 +820,12 @@ func TestNewPublicKey_Wrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SignASN1: %v", err)
 	}
+	// The wrapper enforces low-S canonicalization, so normalize the
+	// stdlib-produced signature before verifying it.
+	sig, err = normalizeLowS(sig, elliptic.P384().Params().N)
+	if err != nil {
+		t.Fatalf("normalizeLowS: %v", err)
+	}
 	if !pub.Verify(sig, msg) {
 		t.Fatal("Verify returned false for wrapped public key")
 	}
@@ -900,8 +952,11 @@ func wycheproofRunSuite(t *testing.T, filename string, curve elliptic.Curve, has
 
 				switch tc.Result {
 				case "valid":
-					if !got {
-						t.Errorf("tcId %d (%s): Verify = false, want true [flags: %v]", tc.TcID, tc.Comment, tc.Flags)
+					// Low-S canonicalization is enforced, so a valid
+					// high-S vector is expected to be rejected.
+					want := lowS(sig, curve.Params().N)
+					if got != want {
+						t.Errorf("tcId %d (%s): Verify = %v, want %v (low-S enforced) [flags: %v]", tc.TcID, tc.Comment, got, want, tc.Flags)
 					}
 				case "acceptable":
 					// Acceptable cases may pass or fail depending on

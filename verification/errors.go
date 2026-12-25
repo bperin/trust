@@ -19,10 +19,12 @@ var (
 	ErrSuperseded           = errors.New("verification: superseded")
 	ErrKeyVersionSuperseded = errors.New("verification: superseded signing key version")
 	ErrIdentityUnresolved   = errors.New("verification: identity unresolved")
+	ErrIdentityRequired     = errors.New("verification: identity resolution required but no resolver")
 	ErrKeyBinding           = errors.New("verification: key binding mismatch")
 	ErrEvidenceIntegrity    = errors.New("verification: evidence integrity failure")
 	ErrProvenanceMismatch   = errors.New("verification: provenance mismatch")
 	ErrCommitmentInvalid    = errors.New("verification: commitment invalid")
+	ErrReplay               = errors.New("verification: replay detected")
 	ErrStructural           = errors.New("verification: structural validation failed")
 )
 

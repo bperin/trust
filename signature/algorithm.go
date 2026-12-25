@@ -11,41 +11,50 @@ package signature
 // declarations, compared with ==, and used as a map key.
 type Algorithm int
 
-// Supported signature algorithms. JOSE names follow [RFC 7518] and
-// [RFC 8812]; COSE labels follow [RFC 8152] and [RFC 9053].
+// Supported signature algorithms; the integer values are append-only because Proof.Algorithm is JSON on the wire.
 const (
-	AlgorithmEdDSA Algorithm = iota + 1
-	AlgorithmES256K
-	AlgorithmES256
-	AlgorithmES384
-	AlgorithmPS256
-	AlgorithmPS384
-	AlgorithmPS512
-	AlgorithmRS256
-	AlgorithmRS384
-	AlgorithmRS512
+	AlgorithmEdDSA  Algorithm = 1
+	AlgorithmES256K Algorithm = 2
+	AlgorithmES256  Algorithm = 3
+	AlgorithmES384  Algorithm = 4
+	AlgorithmPS256  Algorithm = 5
+	AlgorithmPS384  Algorithm = 6
+	AlgorithmPS512  Algorithm = 7
+	AlgorithmRS256  Algorithm = 8
+	AlgorithmRS384  Algorithm = 9
+	AlgorithmRS512  Algorithm = 10
+
+	// ML-DSA JOSE names and COSE labels are registered in [RFC 9964].
+	AlgorithmMLDSA44 Algorithm = 11
+	AlgorithmMLDSA65 Algorithm = 12
+	AlgorithmMLDSA87 Algorithm = 13
 )
 
-// algorithmInfo holds the JOSE and COSE identifiers for an algorithm.
+// algorithmInfo holds the JOSE and COSE identifiers and signing capability for an algorithm.
 type algorithmInfo struct {
-	jose string
-	cose int64
+	jose    string
+	cose    int64
+	canSign bool
 }
 
 // algorithmTable maps each Algorithm constant to its wire-format
-// identifiers. Index 0 is unused; the zero Algorithm value
-// represents "unregistered".
+// identifiers and signing capability. Index 0 is unused; the zero
+// Algorithm value represents "unregistered".
 var algorithmTable = [...]algorithmInfo{
-	AlgorithmEdDSA:  {"EdDSA", -8},
-	AlgorithmES256K: {"ES256K", -47},
-	AlgorithmES256:  {"ES256", -7},
-	AlgorithmES384:  {"ES384", -35},
-	AlgorithmPS256:  {"PS256", -37},
-	AlgorithmPS384:  {"PS384", -38},
-	AlgorithmPS512:  {"PS512", -39},
-	AlgorithmRS256:  {"RS256", -257},
-	AlgorithmRS384:  {"RS384", -258},
-	AlgorithmRS512:  {"RS512", -259},
+	AlgorithmEdDSA:  {"EdDSA", -8, true},
+	AlgorithmES256K: {"ES256K", -47, true},
+	AlgorithmES256:  {"ES256", -7, true},
+	AlgorithmES384:  {"ES384", -35, true},
+	AlgorithmPS256:  {"PS256", -37, true},
+	AlgorithmPS384:  {"PS384", -38, true},
+	AlgorithmPS512:  {"PS512", -39, true},
+	AlgorithmRS256:  {"RS256", -257, false},
+	AlgorithmRS384:  {"RS384", -258, false},
+	AlgorithmRS512:  {"RS512", -259, false},
+
+	AlgorithmMLDSA44: {"ML-DSA-44", -48, true},
+	AlgorithmMLDSA65: {"ML-DSA-65", -49, true},
+	AlgorithmMLDSA87: {"ML-DSA-87", -50, true},
 }
 
 // JOSE returns the JOSE algorithm name ([RFC 7518], [RFC 8812]).
@@ -64,6 +73,14 @@ func (a Algorithm) COSE() int64 {
 		return 0
 	}
 	return algorithmTable[a].cose
+}
+
+// CanSign reports whether alg is registered to produce new signatures; RS256, RS384, and RS512 are verify-only.
+func CanSign(alg Algorithm) bool {
+	if int(alg) < 0 || int(alg) >= len(algorithmTable) {
+		return false
+	}
+	return algorithmTable[alg].canSign
 }
 
 // AlgorithmForJOSE resolves a JOSE algorithm name to the canonical

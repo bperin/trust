@@ -13,6 +13,7 @@ import (
 	"github.com/bperin/trust/attestation"
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/identity/did"
@@ -55,6 +56,26 @@ func checkAuthorization(ctx *checkContext) error {
 	}
 }
 
+// checkSingleUse rejects an attestation whose nonce is spent or unverifiable; no checker skips.
+func checkSingleUse(ctx *checkContext) error {
+	checker := ctx.in.SpentChecker
+	if checker == nil {
+		return errSkipCheck
+	}
+	nonce := ctx.in.Attestation.Nonce
+	if len(nonce) == 0 {
+		return fmt.Errorf("verification: single use: %w: empty nonce", ErrReplay)
+	}
+	spent, err := checker.IsSpent(nonce)
+	if err != nil {
+		return fmt.Errorf("verification: single use: %w: spent check: %v", ErrReplay, err)
+	}
+	if spent {
+		return fmt.Errorf("verification: single use: %w: nonce already spent", ErrReplay)
+	}
+	return nil
+}
+
 // checkRootAuthority verifies the final hop has no parent.
 func checkRootAuthority(ctx *checkContext) error {
 	last := ctx.in.Chain[len(ctx.in.Chain)-1].Authority
@@ -64,8 +85,11 @@ func checkRootAuthority(ctx *checkContext) error {
 	return nil
 }
 
-// checkKeyBinding rejects a superseded or revoked signing-key version, then binds the leaf signing key to the issuer and the root proof key to the root subject; no resolver → pass.
+// checkKeyBinding rejects a superseded or revoked signing-key version, then binds the leaf signing key to the issuer and the root proof key to the root subject; a missing resolver or history fails when identity is required.
 func checkKeyBinding(ctx *checkContext) error {
+	if ctx.in.IdentityResolver == nil && ctx.e.requireIdentity {
+		return fmt.Errorf("verification: key binding: %w", ErrIdentityRequired)
+	}
 	if err := checkSigningKeyVersion(ctx); err != nil {
 		return err
 	}
@@ -79,10 +103,13 @@ func checkKeyBinding(ctx *checkContext) error {
 	return bindKeyMatches(ctx, root.Authority.Subject, root.Authority.Proof.KeyID, root.PublicKey)
 }
 
-// checkSigningKeyVersion fails the check when the version that signed the attestation is no longer the identity's bound version; no history → pass.
+// checkSigningKeyVersion fails the check when the version that signed the attestation is no longer the identity's bound version; missing history passes unless identity is required.
 func checkSigningKeyVersion(ctx *checkContext) error {
 	history := ctx.in.KeyVersions
 	if len(history) == 0 {
+		if ctx.e.requireIdentity {
+			return fmt.Errorf("verification: key binding: %w: no signing key history", ErrIdentityRequired)
+		}
 		return nil
 	}
 	used := ctx.in.Attestation.SigningKeyVersion
@@ -177,6 +204,8 @@ func marshalPublicKey(k crypto.PublicKey) ([]byte, bool) {
 		b := key.Bytes()
 		return b[:], true
 	case *secp256k1.PublicKey:
+		return key.Bytes(), true
+	case *mldsa.PublicKey:
 		return key.Bytes(), true
 	case *ecdsa.PublicKey:
 		k = &stdecdsa.PublicKey{Curve: key.Curve(), X: key.X(), Y: key.Y()}
