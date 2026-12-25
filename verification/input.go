@@ -19,6 +19,8 @@ type Inputs struct {
 	Chain []AuthorityHop
 	// IdentityResolver optionally resolves the root identity's DID document.
 	IdentityResolver did.Resolver
+	// X509 optionally supplies an X.509 certificate chain as an alternative identity proof.
+	X509 *X509Identity
 	// KeyVersions optionally supplies the rotation history of
 	// Attestation.SigningKeyID; empty skips the version check.
 	KeyVersions []KeyVersion

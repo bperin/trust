@@ -127,6 +127,9 @@ func checkRevocation(ctx *checkContext) error {
 // checkIdentity resolves the root authority subject's DID; a missing resolver passes unless identity is required.
 func checkIdentity(ctx *checkContext) error {
 	if ctx.in.IdentityResolver == nil {
+		if ctx.in.X509 != nil {
+			return nil
+		}
 		if ctx.e.requireIdentity {
 			return fmt.Errorf("verification: identity: %w", ErrIdentityRequired)
 		}

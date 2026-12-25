@@ -45,7 +45,7 @@ func WithCommitmentChecker(checker CommitmentChecker) Option {
 	}
 }
 
-// WithRequireIdentity fails identity and key-binding checks when the resolver or key history is missing.
+// WithRequireIdentity requires an identity proof (DID resolver or X.509) and signing-key history for DID-based key binding.
 func WithRequireIdentity() Option {
 	return func(e *Engine) {
 		e.requireIdentity = true

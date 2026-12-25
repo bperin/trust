@@ -23,10 +23,11 @@ check it against the registry" assertion) rooted in a parent key. Humans and age
 
 ## 3. The verification pipeline (`verification.Engine.Verify`)
 
-14 ordered checks: structural · signature · authorization · authority_proof · chain_link · root_authority ·
-temporal · revocation · identity · key_binding · evidence · provenance · commitment · single_use.
+15 ordered checks: structural · signature · authorization · authority_proof · chain_link · root_authority ·
+temporal · revocation · identity · key_binding · evidence · provenance · commitment · single_use · x509_binding.
 
 - **chain_link** enforces the content-addressed `Parent` + `VerifySubset`, requires the parent to hold `CapabilityDelegate`, and binds each child's signer to the parent's `Subject`.
+- **x509_binding** (optional): `Inputs.X509` supplies a certificate chain as an alternative identity proof — `identity/x509.VerifyPath` validates it, the leaf key binds to the root hop's key, and the leaf SAN (URI/DNS) must equal the root `Subject`. With `WithRequireIdentity`, a DID resolver **or** a verified X.509 identity satisfies the identity requirement.
 - **WithRequireIdentity()** makes identity + key-binding fail-closed: a nil resolver/history is a failure, not a silent pass.
 - Every check has a sentinel error; `Result.Valid` is true only when zero failures were recorded.
 

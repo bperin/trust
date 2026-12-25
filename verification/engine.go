@@ -53,6 +53,7 @@ var checkPrerequisites = map[CheckID][]CheckID{
 	CheckProvenance:     {CheckStructural},
 	CheckCommitment:     {CheckStructural},
 	CheckSingleUse:      {CheckStructural},
+	CheckX509Binding:    {CheckStructural},
 }
 
 // Verify runs the offline pipeline; errors are programmer errors only — trust failures land in Result.Failures.
