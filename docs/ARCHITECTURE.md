@@ -54,6 +54,7 @@ The post-quantum APIs operate on explicitly selected raw keys, messages, and cip
 | Package | Owner |
 | --- | --- |
 | `auth/claims` | Signs and verifies JWT claims and enforces claim policies. |
+| `auth/httpauth` | Extracts Bearer tokens, signs/verifies local EdDSA dev JWTs, and wraps HTTP methods with role policy middleware. |
 | `auth/oauth` | Handles authorization-code token exchange, PKCE, and token issuance. |
 | `auth/password` | Hashes and verifies passwords. |
 | `auth/session` | Manages session lifecycle and cookies. |
