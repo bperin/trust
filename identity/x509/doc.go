@@ -6,7 +6,7 @@
 // The package name is x509util (rather than x509) to avoid colliding
 // with the standard library crypto/x509.
 //
-// ParseCertificate accepts only RSA, ECDSA, and Ed25519 subject public
+// ParseCertificate accepts RSA, ECDSA, Ed25519, and ML-DSA subject public
 // keys. PublicKey returns the key as a trust wrapper type, with the RSA
 // scheme and hash derived from the certificate's signature algorithm.
 // The trust constructors enforce the platform key policy, so

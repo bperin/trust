@@ -147,6 +147,34 @@ func NewPublicKey87(encoded []byte) (*PublicKey, error) {
 	return &PublicKey{params: ParameterSet87, key: key}, nil
 }
 
+// NewPublicKey parses a raw public key for p.
+func (p ParameterSet) NewPublicKey(encoded []byte) (*PublicKey, error) {
+	switch p {
+	case ParameterSet44:
+		return NewPublicKey44(encoded)
+	case ParameterSet65:
+		return NewPublicKey65(encoded)
+	case ParameterSet87:
+		return NewPublicKey87(encoded)
+	default:
+		return nil, fmt.Errorf("%w: unsupported parameter set %d", ErrInvalidKey, int(p))
+	}
+}
+
+// NewPrivateKey derives a private key from a 32-byte seed for p.
+func (p ParameterSet) NewPrivateKey(seed []byte) (*PrivateKey, error) {
+	switch p {
+	case ParameterSet44:
+		return NewPrivateKey44(seed)
+	case ParameterSet65:
+		return NewPrivateKey65(seed)
+	case ParameterSet87:
+		return NewPrivateKey87(seed)
+	default:
+		return nil, fmt.Errorf("%w: unsupported parameter set %d", ErrInvalidKey, int(p))
+	}
+}
+
 // parseSeed copies a 32-byte private key seed, rejecting any other length.
 func parseSeed(seed []byte) (*[SeedSize]byte, error) {
 	if len(seed) != SeedSize {

@@ -37,7 +37,7 @@ var (
 	// parsed as an X.509 certificate.
 	ErrMalformedCertificate = errors.New("x509util: malformed certificate")
 	// ErrUnsupportedPublicKeyAlgorithm is returned when a certificate
-	// carries a public key that is not RSA, ECDSA, or Ed25519.
+	// carries a public key that is not RSA, ECDSA, Ed25519, or ML-DSA.
 	ErrUnsupportedPublicKeyAlgorithm = errors.New("x509util: unsupported public-key algorithm")
 	// ErrUnsupportedSignatureAlgorithm is returned when PublicKey is
 	// asked to derive an RSA scheme from a certificate whose signature
@@ -66,11 +66,11 @@ type Certificate struct {
 	cert *x509.Certificate
 }
 
-// supportedPublicKeyAlgorithm reports whether alg is RSA, ECDSA, or
-// Ed25519.
+// supportedPublicKeyAlgorithm reports whether alg is RSA, ECDSA,
+// Ed25519, or ML-DSA.
 func supportedPublicKeyAlgorithm(alg x509.PublicKeyAlgorithm) bool {
 	switch alg {
-	case x509.RSA, x509.ECDSA, x509.Ed25519:
+	case x509.RSA, x509.ECDSA, x509.Ed25519, x509.MLDSA:
 		return true
 	default:
 		return false
@@ -78,8 +78,8 @@ func supportedPublicKeyAlgorithm(alg x509.PublicKeyAlgorithm) bool {
 }
 
 // ParseCertificate parses a DER-encoded X.509 certificate ([RFC
-// 5280]). The subject public-key algorithm must be RSA, ECDSA, or
-// Ed25519; anything else returns ErrUnsupportedPublicKeyAlgorithm and
+// 5280]). The subject public-key algorithm must be RSA, ECDSA, Ed25519,
+// or ML-DSA; anything else returns ErrUnsupportedPublicKeyAlgorithm and
 // malformed DER returns ErrMalformedCertificate.
 func ParseCertificate(der []byte) (*Certificate, error) {
 	if len(der) == 0 {
@@ -96,8 +96,9 @@ func ParseCertificate(der []byte) (*Certificate, error) {
 }
 
 // PublicKey returns cert's subject public key as a trust wrapper type
-// (*rsa.PSSPublicKey, *rsa.PKCS1PublicKey, *ecdsa.PublicKey, or
-// *ed25519.PublicKey). Returns ErrNilCertificate when cert is nil.
+// (*rsa.PSSPublicKey, *rsa.PKCS1PublicKey, *ecdsa.PublicKey,
+// *ed25519.PublicKey, or *mldsa.PublicKey). Returns ErrNilCertificate
+// when cert is nil.
 func PublicKey(cert *Certificate) (crypto.PublicKey, error) {
 	if cert == nil {
 		return nil, ErrNilCertificate
@@ -109,11 +110,11 @@ func PublicKey(cert *Certificate) (crypto.PublicKey, error) {
 // wrapper type: *rsa.PSSPublicKey or *rsa.PKCS1PublicKey for RSA keys
 // (scheme and hash derived from the certificate's signature
 // algorithm), *ecdsa.PublicKey for ECDSA keys (hash matched to the
-// curve), and *ed25519.PublicKey for Ed25519 keys. For a
-// non-self-signed certificate the signature algorithm describes the
-// issuer's signature, which may not match the intended use of the
-// subject key. The trust constructors enforce the platform key-size
-// and hash policy.
+// curve), *ed25519.PublicKey for Ed25519 keys, and *mldsa.PublicKey
+// for ML-DSA keys. For a non-self-signed certificate the signature
+// algorithm describes the issuer's signature, which may not match the
+// intended use of the subject key. The trust constructors enforce the
+// platform key-size and hash policy.
 func (c *Certificate) PublicKey() (crypto.PublicKey, error) {
 	if c == nil || c.cert == nil {
 		return nil, ErrNilCertificate
@@ -125,6 +126,8 @@ func (c *Certificate) PublicKey() (crypto.PublicKey, error) {
 		return c.ecdsaPublicKey()
 	case x509.Ed25519:
 		return c.ed25519PublicKey()
+	case x509.MLDSA:
+		return c.mldsaPublicKey()
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedPublicKeyAlgorithm, c.cert.PublicKeyAlgorithm)
 	}

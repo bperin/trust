@@ -13,6 +13,7 @@ import (
 	"github.com/bperin/trust/attestation"
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/identity/did"
@@ -203,6 +204,8 @@ func marshalPublicKey(k crypto.PublicKey) ([]byte, bool) {
 		b := key.Bytes()
 		return b[:], true
 	case *secp256k1.PublicKey:
+		return key.Bytes(), true
+	case *mldsa.PublicKey:
 		return key.Bytes(), true
 	case *ecdsa.PublicKey:
 		k = &stdecdsa.PublicKey{Curve: key.Curve(), X: key.X(), Y: key.Y()}

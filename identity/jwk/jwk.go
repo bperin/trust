@@ -48,6 +48,7 @@ import (
 
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/crypto/x25519"
@@ -71,7 +72,7 @@ var (
 	// member name more than once.
 	ErrDuplicateMember = errors.New("jwkutil: duplicate member name")
 	// ErrUnsupportedKty is returned when the "kty" value is not one of
-	// OKP, EC, or RSA.
+	// OKP, EC, RSA, or AKP.
 	ErrUnsupportedKty = errors.New("jwkutil: unsupported kty")
 	// ErrUnsupportedCrv is returned when the "crv" value is not a
 	// supported curve for the key type.
@@ -104,12 +105,13 @@ type JWKS struct {
 // private "d" member. Use [MarshalPrivate] for private keys.
 //
 // OKP (Ed25519/X25519), EC (P-256/P-384), and RSA are serialized by
-// delegating to jwx/v3/jwk. secp256k1 is serialized by the hand-rolled
-// path (see the package-level secp256k1 gap documentation).
+// delegating to jwx/v3/jwk. secp256k1 and AKP (ML-DSA) are serialized
+// by hand-rolled paths.
 //
 // The argument is a trust concrete key type
 // (*ed25519.PublicKey, *secp256k1.PublicKey, *ecdsa.PublicKey,
-// *rsa.PSSPublicKey, *rsa.PKCS1PublicKey, *x25519.PublicKey).
+// *rsa.PSSPublicKey, *rsa.PKCS1PublicKey, *x25519.PublicKey,
+// *mldsa.PublicKey).
 func Marshal(k crypto.PublicKey) (map[string]any, error) {
 	switch kk := k.(type) {
 	case *ed25519.PublicKey:
@@ -150,6 +152,8 @@ func Marshal(k crypto.PublicKey) (map[string]any, error) {
 			return nil, err
 		}
 		return marshalViaJWX(raw, alg.JOSE())
+	case *mldsa.PublicKey:
+		return marshalAKPPublic(kk)
 	default:
 		return nil, fmt.Errorf("%w: %T", ErrUnsupportedKeyType, k)
 	}
@@ -162,12 +166,13 @@ func Marshal(k crypto.PublicKey) (map[string]any, error) {
 // caller must handle it securely and must never log it.
 //
 // OKP (Ed25519/X25519), EC (P-256/P-384), and RSA are serialized by
-// delegating to jwx/v3/jwk. secp256k1 is serialized by the hand-rolled
-// path (see the package-level secp256k1 gap documentation).
+// delegating to jwx/v3/jwk. secp256k1 and AKP (ML-DSA) are serialized
+// by hand-rolled paths.
 //
 // The argument is a trust concrete private key type
 // (*ed25519.PrivateKey, *secp256k1.PrivateKey, *ecdsa.PrivateKey,
-// *rsa.PSSPrivateKey, *rsa.PKCS1PrivateKey, *x25519.PrivateKey).
+// *rsa.PSSPrivateKey, *rsa.PKCS1PrivateKey, *x25519.PrivateKey,
+// *mldsa.PrivateKey).
 func MarshalPrivate(k crypto.PrivateKey) (map[string]any, error) {
 	switch kk := k.(type) {
 	case *ed25519.PrivateKey:
@@ -203,6 +208,8 @@ func MarshalPrivate(k crypto.PrivateKey) (map[string]any, error) {
 			return nil, err
 		}
 		return marshalViaJWX(raw, alg.JOSE())
+	case *mldsa.PrivateKey:
+		return marshalAKPPrivate(kk)
 	default:
 		return nil, fmt.Errorf("%w: %T", ErrUnsupportedKeyType, k)
 	}
@@ -211,9 +218,9 @@ func MarshalPrivate(k crypto.PrivateKey) (map[string]any, error) {
 // Unmarshal parses a [RFC 7517] JWK object (as a map) into a trust
 // public key. The key type is determined solely from "kty" and "crv";
 // the "alg" member, if present, is validated against a per-key-type
-// whitelist and "alg":"none" is rejected. A private "d" member in a
-// public JWK is rejected. The returned value is a trust concrete key
-// type (e.g. *ed25519.PublicKey); type-assert to access it.
+// whitelist and "alg":"none" is rejected. A private "d" or "priv"
+// member in a public JWK is rejected. The returned value is a trust
+// concrete key type (e.g. *ed25519.PublicKey); type-assert to access it.
 //
 // OKP (Ed25519/X25519), EC (P-256/P-384), and RSA are parsed by
 // delegating to jwx/v3/jwk. secp256k1 is parsed by the hand-rolled
@@ -230,6 +237,9 @@ func Unmarshal(m map[string]any) (crypto.PublicKey, error) {
 	if _, hasD := m["d"]; hasD {
 		return nil, fmt.Errorf("%w: \"d\" present in public JWK", ErrInvalidMember)
 	}
+	if _, hasPriv := m["priv"]; hasPriv {
+		return nil, fmt.Errorf("%w: \"priv\" present in public JWK", ErrInvalidMember)
+	}
 	alg := optString(m, "alg")
 	if alg == "none" {
 		return nil, ErrAlgNone
@@ -245,15 +255,18 @@ func Unmarshal(m map[string]any) (crypto.PublicKey, error) {
 		return unmarshalECPublic(m, alg)
 	case "RSA":
 		return unmarshalRSAPublic(m, alg)
+	case "AKP":
+		return unmarshalAKPPublic(m, alg)
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedKty, kty)
 	}
 }
 
 // UnmarshalPrivate parses a [RFC 7517] JWK object (as a map) into a
-// trust private key. The "d" member is required. The public members
-// are validated for consistency with the private material where a
-// cheap check exists (Ed25519, X25519, secp256k1, EC P-256/P-384).
+// trust private key. The "d" member (or "priv" for AKP) is required.
+// The public members are validated for consistency with the private
+// material where a cheap check exists (Ed25519, X25519, secp256k1, EC
+// P-256/P-384).
 // "alg":"none" is rejected and "alg" is validated against the key
 // type. The returned value is a trust concrete private key type.
 //
@@ -271,6 +284,9 @@ func UnmarshalPrivate(m map[string]any) (crypto.PrivateKey, error) {
 	alg := optString(m, "alg")
 	if alg == "none" {
 		return nil, ErrAlgNone
+	}
+	if kty == "AKP" {
+		return unmarshalAKPPrivate(m, alg)
 	}
 	dStr, err := reqString(m, "d")
 	if err != nil {

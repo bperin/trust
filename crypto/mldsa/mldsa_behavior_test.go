@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -211,6 +212,53 @@ func TestParameterSet_OID(t *testing.T) {
 	for _, unknown := range []mldsa.ParameterSet{0, 1, 45, 99} {
 		if got := unknown.OID(); got != nil {
 			t.Errorf("ParameterSet(%d).OID() = %v, want nil", int(unknown), got)
+		}
+	}
+}
+
+// TestParameterSet_NewKeys checks key construction by parameter set matches the typed constructors.
+func TestParameterSet_NewKeys(t *testing.T) {
+	t.Parallel()
+	for i, set := range allSets() {
+		seed := make([]byte, mldsa.SeedSize)
+		seed[0] = byte(i + 1)
+		priv, err := set.params.NewPrivateKey(seed)
+		if err != nil {
+			t.Fatalf("%s NewPrivateKey: %v", set.name, err)
+		}
+		wantPriv, err := set.newPrivate(seed)
+		if err != nil {
+			t.Fatalf("%s newPrivate: %v", set.name, err)
+		}
+		if !priv.Equal(wantPriv) {
+			t.Errorf("%s NewPrivateKey: got != want", set.name)
+		}
+		if got, want := priv.ParameterSet(), set.params; got != want {
+			t.Errorf("%s NewPrivateKey ParameterSet: got %v, want %v", set.name, got, want)
+		}
+		pub, err := set.params.NewPublicKey(priv.Public().Bytes())
+		if err != nil {
+			t.Fatalf("%s NewPublicKey: %v", set.name, err)
+		}
+		if got, want := pub.Bytes(), priv.Public().Bytes(); !pub.Equal(priv.Public()) {
+			t.Errorf("%s NewPublicKey: got %x, want %x", set.name, got, want)
+		}
+		if got, want := pub.ParameterSet(), set.params; got != want {
+			t.Errorf("%s NewPublicKey ParameterSet: got %v, want %v", set.name, got, want)
+		}
+		if _, err := set.params.NewPublicKey(priv.Public().Bytes()[:set.publicSize-1]); !errors.Is(err, mldsa.ErrInvalidKey) {
+			t.Errorf("%s NewPublicKey short: got %v, want errors.Is ErrInvalidKey", set.name, err)
+		}
+		if _, err := set.params.NewPrivateKey(seed[:mldsa.SeedSize-1]); !errors.Is(err, mldsa.ErrInvalidKey) {
+			t.Errorf("%s NewPrivateKey short: got %v, want errors.Is ErrInvalidKey", set.name, err)
+		}
+	}
+	for _, unknown := range []mldsa.ParameterSet{0, 1, 45, 99} {
+		if _, err := unknown.NewPublicKey(make([]byte, 1312)); !errors.Is(err, mldsa.ErrInvalidKey) {
+			t.Errorf("ParameterSet(%d).NewPublicKey: got %v, want errors.Is ErrInvalidKey", int(unknown), err)
+		}
+		if _, err := unknown.NewPrivateKey(make([]byte, mldsa.SeedSize)); !errors.Is(err, mldsa.ErrInvalidKey) {
+			t.Errorf("ParameterSet(%d).NewPrivateKey: got %v, want errors.Is ErrInvalidKey", int(unknown), err)
 		}
 	}
 }
