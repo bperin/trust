@@ -84,8 +84,11 @@ func checkRootAuthority(ctx *checkContext) error {
 	return nil
 }
 
-// checkKeyBinding rejects a superseded or revoked signing-key version, then binds the leaf signing key to the issuer and the root proof key to the root subject; no resolver → pass.
+// checkKeyBinding rejects a superseded or revoked signing-key version, then binds the leaf signing key to the issuer and the root proof key to the root subject; a missing resolver or history fails when identity is required.
 func checkKeyBinding(ctx *checkContext) error {
+	if ctx.in.IdentityResolver == nil && ctx.e.requireIdentity {
+		return fmt.Errorf("verification: key binding: %w", ErrIdentityRequired)
+	}
 	if err := checkSigningKeyVersion(ctx); err != nil {
 		return err
 	}
@@ -99,10 +102,13 @@ func checkKeyBinding(ctx *checkContext) error {
 	return bindKeyMatches(ctx, root.Authority.Subject, root.Authority.Proof.KeyID, root.PublicKey)
 }
 
-// checkSigningKeyVersion fails the check when the version that signed the attestation is no longer the identity's bound version; no history → pass.
+// checkSigningKeyVersion fails the check when the version that signed the attestation is no longer the identity's bound version; missing history passes unless identity is required.
 func checkSigningKeyVersion(ctx *checkContext) error {
 	history := ctx.in.KeyVersions
 	if len(history) == 0 {
+		if ctx.e.requireIdentity {
+			return fmt.Errorf("verification: key binding: %w: no signing key history", ErrIdentityRequired)
+		}
 		return nil
 	}
 	used := ctx.in.Attestation.SigningKeyVersion

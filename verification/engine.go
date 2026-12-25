@@ -13,6 +13,7 @@ type Engine struct {
 	clock             func() time.Time
 	binder            KeyBinder
 	commitmentChecker CommitmentChecker
+	requireIdentity   bool
 	checks            []checkSpec
 }
 
