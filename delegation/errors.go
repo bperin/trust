@@ -29,4 +29,7 @@ var (
 	// MaxDepth N requires a non-nil child MaxDepth strictly less
 	// than N.
 	ErrDepthEscalation = errors.New("delegation: depth escalation")
+
+	// ErrNoDelegationAuthority is returned when a parent lacks CapabilityDelegate.
+	ErrNoDelegationAuthority = errors.New("delegation: parent lacks delegate capability")
 )

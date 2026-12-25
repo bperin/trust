@@ -149,8 +149,8 @@ func TestCheckCommitment_Failing(t *testing.T) {
 func TestDefaultChecks_Order(t *testing.T) {
 	t.Parallel()
 	checks := defaultChecks()
-	if len(checks) != 14 {
-		t.Fatalf("defaultChecks length = %d, want 14", len(checks))
+	if len(checks) != 15 {
+		t.Fatalf("defaultChecks length = %d, want 15", len(checks))
 	}
 	for i, spec := range checks {
 		if int(spec.ID) != i+1 {
@@ -178,11 +178,11 @@ func TestVerifyValidPath(t *testing.T) {
 	if len(res.Failures) != 0 {
 		t.Errorf("failures = %d, want 0", len(res.Failures))
 	}
-	if len(res.Checks) != 14 {
-		t.Fatalf("checks = %d, want 14", len(res.Checks))
+	if len(res.Checks) != 15 {
+		t.Fatalf("checks = %d, want 15", len(res.Checks))
 	}
 	for _, cr := range res.Checks {
-		if cr.ID == CheckCommitment || cr.ID == CheckSingleUse {
+		if cr.ID == CheckCommitment || cr.ID == CheckSingleUse || cr.ID == CheckX509Binding {
 			if cr.Status != CheckSkipped {
 				t.Errorf("check %v status = %v, want CheckSkipped", cr.ID, cr.Status)
 			}

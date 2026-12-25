@@ -1,6 +1,6 @@
 // Package delegation derives strictly-narrower child authorities from a
-// parent authority and verifies the subset relationship between an
-// existing child/parent pair.
+// parent authority, signs them, builds parent-child chains, and verifies
+// the subset relationship between an existing child/parent pair.
 //
 // Derive validates a DelegationSpec against a parent Authority: every
 // claimed capability must be present in the parent, every scope
@@ -10,10 +10,19 @@
 // returns an unsigned child Authority whose Parent is the hex encoding
 // of the parent's canonical hash — the child is content-addressed to
 // its parent — with Status == authority.StatusActive and a zero Proof.
-// Signing is the caller's responsibility.
+// Signing is the caller's responsibility; DeriveSigned pairs Derive with
+// authority.SignAuthority and rejects a parent that lacks
+// CapabilityDelegate.
 //
 // VerifySubset runs the same checks against an existing child/parent
 // pair. It is pure: no I/O, no global state, no re-derivation.
+//
+// Chain builds a root-to-leaf hierarchy through Add and exposes its
+// authorities and proof-verifying keys in leaf-to-root order, the order
+// verification.Engine expects. Rotate re-signs an authority with a new
+// key; re-signing a chain's leaf keeps the parent links and parent-hop
+// keys valid, while re-signing a non-leaf changes its hash and requires
+// rebuilding its descendants.
 //
 // # Subset semantics
 //
@@ -38,8 +47,8 @@
 //
 // # Dependency rule
 //
-// This package imports authority only — for the data model and
-// CanonicalHash. It never imports kms, auth, chain, or signature:
-// delegation is pure subset logic and does not sign or verify. The
-// isolation test in this package enforces that rule.
+// This package imports authority and signature only: authority for the
+// data model and CanonicalHash, signature for the Signer interface and
+// authority.SignAuthority proofs. It never imports kms, auth, chain, or
+// verification. The isolation test in this package enforces that rule.
 package delegation

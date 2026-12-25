@@ -30,6 +30,9 @@ var attackEngineAlgorithms = []signature.Algorithm{
 	signature.AlgorithmRS256,
 	signature.AlgorithmRS384,
 	signature.AlgorithmRS512,
+	signature.AlgorithmMLDSA44,
+	signature.AlgorithmMLDSA65,
+	signature.AlgorithmMLDSA87,
 }
 
 // attackEnginePublicKeys returns one public key for every registered algorithm.

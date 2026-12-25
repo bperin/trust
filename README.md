@@ -10,7 +10,7 @@
 The product boundary for the `trust`, `auth`, and `chain` modules is defined in
 [`PRODUCT.md`](PRODUCT.md).
 
-The [architecture map](docs/ARCHITECTURE.md) shows package ownership and dependencies.
+The [architecture map](docs/ARCHITECTURE.md) shows package ownership and dependencies. The [security model wiki](docs/WIKI.md) explains the identity vs. authority planes, the authority model, the verification pipeline, crypto-agility, revocation, and the admin dashboard.
 
 > **Go primitives and protocol adapters for cryptographic identity, authorization, delegation, attestations, proofs, and blockchain commitments.**
 > _Created & Architected by Brian Perin — San Francisco, CA_

@@ -19,6 +19,7 @@ import (
 	"github.com/bperin/trust/claim"
 	"github.com/bperin/trust/crypto/ecdsa"
 	"github.com/bperin/trust/crypto/ed25519"
+	"github.com/bperin/trust/crypto/mldsa"
 	"github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/evidence"
@@ -375,46 +376,46 @@ func mustSigner(t *testing.T, key crypto.PrivateKey) signature.Signer {
 // newKeyPair generates a trust key pair for alg.
 func newKeyPair(t *testing.T, alg signature.Algorithm) (crypto.PrivateKey, crypto.PublicKey) {
 	t.Helper()
+	priv, pub, err := generateKeyPair(alg)
+	if err != nil {
+		t.Fatalf("generate %s key: %v", alg.JOSE(), err)
+	}
+	return priv, pub
+}
+
+// generateKeyPair generates a trust key pair for alg.
+func generateKeyPair(alg signature.Algorithm) (crypto.PrivateKey, crypto.PublicKey, error) {
 	switch alg {
 	case signature.AlgorithmEdDSA:
-		priv, pub, err := ed25519.GenerateKey()
-		if err != nil {
-			t.Fatalf("generate EdDSA key: %v", err)
-		}
-		return priv, pub
+		return ed25519.GenerateKey()
 	case signature.AlgorithmES256:
-		priv, pub, err := ecdsa.GenerateKey(elliptic.P256(), crypto.SHA256)
-		if err != nil {
-			t.Fatalf("generate ES256 key: %v", err)
-		}
-		return priv, pub
+		return ecdsa.GenerateKey(elliptic.P256(), crypto.SHA256)
 	case signature.AlgorithmES384:
-		priv, pub, err := ecdsa.GenerateKey(elliptic.P384(), crypto.SHA384)
-		if err != nil {
-			t.Fatalf("generate ES384 key: %v", err)
-		}
-		return priv, pub
+		return ecdsa.GenerateKey(elliptic.P384(), crypto.SHA384)
 	case signature.AlgorithmES256K:
-		priv, pub, err := secp256k1.GenerateKey()
-		if err != nil {
-			t.Fatalf("generate ES256K key: %v", err)
-		}
-		return priv, pub
+		return secp256k1.GenerateKey()
 	case signature.AlgorithmPS256, signature.AlgorithmPS384, signature.AlgorithmPS512:
-		priv, pub, err := rsa.GeneratePSSKey(fixtureRSABits, hashForAlg(alg))
-		if err != nil {
-			t.Fatalf("generate %s key: %v", alg.JOSE(), err)
-		}
-		return priv, pub
+		return rsa.GeneratePSSKey(fixtureRSABits, hashForAlg(alg))
 	case signature.AlgorithmRS256, signature.AlgorithmRS384, signature.AlgorithmRS512:
-		priv, pub, err := rsa.GeneratePKCS1Key(fixtureRSABits, hashForAlg(alg))
-		if err != nil {
-			t.Fatalf("generate %s key: %v", alg.JOSE(), err)
-		}
-		return priv, pub
+		return rsa.GeneratePKCS1Key(fixtureRSABits, hashForAlg(alg))
+	case signature.AlgorithmMLDSA44, signature.AlgorithmMLDSA65, signature.AlgorithmMLDSA87:
+		return generateMLDSAKeyPair(alg)
 	default:
-		t.Fatalf("no key generator for algorithm %q", alg.JOSE())
-		return nil, nil
+		return nil, nil, fmt.Errorf("no key generator for algorithm %q", alg.JOSE())
+	}
+}
+
+// generateMLDSAKeyPair generates a trust ML-DSA key pair for alg.
+func generateMLDSAKeyPair(alg signature.Algorithm) (crypto.PrivateKey, crypto.PublicKey, error) {
+	switch alg {
+	case signature.AlgorithmMLDSA44:
+		return mldsa.GenerateKey44()
+	case signature.AlgorithmMLDSA65:
+		return mldsa.GenerateKey65()
+	case signature.AlgorithmMLDSA87:
+		return mldsa.GenerateKey87()
+	default:
+		return nil, nil, fmt.Errorf("no ML-DSA key generator for algorithm %q", alg.JOSE())
 	}
 }
 

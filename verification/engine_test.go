@@ -23,8 +23,8 @@ func TestNewEngineDefaults(t *testing.T) {
 	if e.clock == nil {
 		t.Error("default clock nil")
 	}
-	if len(e.checks) != 14 {
-		t.Errorf("default checks = %d, want 14", len(e.checks))
+	if len(e.checks) != 15 {
+		t.Errorf("default checks = %d, want 15", len(e.checks))
 	}
 }
 

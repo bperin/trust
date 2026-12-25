@@ -9,10 +9,9 @@ import (
 )
 
 // TestIsolation_NoAuthChainKmsImports verifies the delegation package
-// has no imports of the auth, chain, kms, or signature packages. This enforces
-// the dependency rule: delegation is pure subset logic and imports
-// authority only — it never signs, never touches key management, and
-// never depends on auth or chain.
+// has no imports of the auth, chain, or kms packages. It may import
+// authority and signature (for the Signer interface and signed
+// derivations), but never touches key management, auth, or chain.
 //
 // The match is exact-path or path-prefix (`auth`, `auth/...`) so the
 // legitimate `github.com/bperin/trust/authority` import — which shares
@@ -24,7 +23,6 @@ func TestIsolation_NoAuthChainKmsImports(t *testing.T) {
 		"github.com/bperin/trust/auth",
 		"github.com/bperin/trust/chain",
 		"github.com/bperin/trust/kms",
-		"github.com/bperin/trust/signature",
 	}
 
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
