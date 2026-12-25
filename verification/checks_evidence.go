@@ -69,5 +69,6 @@ func defaultChecks() []checkSpec {
 		{ID: CheckEvidence, run: checkEvidence},
 		{ID: CheckProvenance, run: checkProvenance},
 		{ID: CheckCommitment, run: checkCommitment},
+		{ID: CheckSingleUse, run: checkSingleUse},
 	}
 }

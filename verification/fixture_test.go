@@ -190,6 +190,10 @@ func buildFixtureWith(t *testing.T, o fixtureOpts) *fixture {
 	if err != nil {
 		t.Fatalf("leaf hash: %v", err)
 	}
+	nonce, err := attestation.NewNonce()
+	if err != nil {
+		t.Fatalf("attestation nonce: %v", err)
+	}
 
 	att := &attestation.Attestation{
 		Issuer:            testLeafDID,
@@ -209,6 +213,7 @@ func buildFixtureWith(t *testing.T, o fixtureOpts) *fixture {
 		IssuedAt: now,
 		Validity: validity,
 		Status:   authority.StatusActive,
+		Nonce:    nonce,
 	}
 	for _, content := range o.evidence {
 		sum := sha256.Sum256(content)

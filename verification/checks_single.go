@@ -55,6 +55,26 @@ func checkAuthorization(ctx *checkContext) error {
 	}
 }
 
+// checkSingleUse rejects an attestation whose nonce is spent or unverifiable; no checker skips.
+func checkSingleUse(ctx *checkContext) error {
+	checker := ctx.in.SpentChecker
+	if checker == nil {
+		return errSkipCheck
+	}
+	nonce := ctx.in.Attestation.Nonce
+	if len(nonce) == 0 {
+		return fmt.Errorf("verification: single use: %w: empty nonce", ErrReplay)
+	}
+	spent, err := checker.IsSpent(nonce)
+	if err != nil {
+		return fmt.Errorf("verification: single use: %w: spent check: %v", ErrReplay, err)
+	}
+	if spent {
+		return fmt.Errorf("verification: single use: %w: nonce already spent", ErrReplay)
+	}
+	return nil
+}
+
 // checkRootAuthority verifies the final hop has no parent.
 func checkRootAuthority(ctx *checkContext) error {
 	last := ctx.in.Chain[len(ctx.in.Chain)-1].Authority

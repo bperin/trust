@@ -2,8 +2,10 @@ package attestation
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sort"
 	"testing"
@@ -124,6 +126,7 @@ func TestAttestation_RoundTrip(t *testing.T) {
 	t.Parallel()
 
 	att := testAttestation(t)
+	att.Nonce = bytes.Repeat([]byte{0x42}, nonceSize)
 	att.Signature = []byte{0xde, 0xad, 0xbe, 0xef}
 	if att.Claim.Issuer == att.Issuer {
 		t.Fatal("test setup: claim issuer must differ from attestation issuer")
@@ -222,6 +225,7 @@ func TestCanonicalHash_FieldCoverage(t *testing.T) {
 		{"Validity", func(a *Attestation) { a.Validity.NotAfter = a.Validity.NotAfter.Add(time.Hour) }},
 		{"Status", func(a *Attestation) { a.Status = authority.StatusRevoked }},
 		{"Algorithm", func(a *Attestation) { a.Algorithm = signature.AlgorithmES256 }},
+		{"Nonce", func(a *Attestation) { a.Nonce = bytes.Repeat([]byte{0x01}, nonceSize) }},
 	}
 	for _, tc := range mutations {
 		t.Run(tc.name, func(t *testing.T) {
@@ -255,4 +259,83 @@ func TestCanonicalHash_FieldCoverage(t *testing.T) {
 			t.Fatalf("CanonicalHash mutated caller Signature: got %x", att.Signature)
 		}
 	})
+
+	t.Run("Nonce value", func(t *testing.T) {
+		t.Parallel()
+		a := testAttestation(t)
+		a.Nonce = bytes.Repeat([]byte{0x01}, nonceSize)
+		b := testAttestation(t)
+		b.Nonce = bytes.Repeat([]byte{0x02}, nonceSize)
+		ha, err := CanonicalHash(a)
+		if err != nil {
+			t.Fatalf("CanonicalHash(a): %v", err)
+		}
+		hb, err := CanonicalHash(b)
+		if err != nil {
+			t.Fatalf("CanonicalHash(b): %v", err)
+		}
+		if hashEqual(ha, hb) {
+			t.Fatalf("swapping nonce value did not change digest: got %x", ha)
+		}
+	})
+}
+
+// TestNewNonce asserts generated nonces are full-length, non-zero, and distinct.
+func TestNewNonce(t *testing.T) {
+	t.Parallel()
+
+	first, err := NewNonce()
+	if err != nil {
+		t.Fatalf("NewNonce first: %v", err)
+	}
+	if got := len(first); got != nonceSize {
+		t.Fatalf("len(first) = %d, want %d", got, nonceSize)
+	}
+	if bytes.Equal(first, make([]byte, nonceSize)) {
+		t.Fatalf("NewNonce returned all-zero bytes %x", first)
+	}
+	second, err := NewNonce()
+	if err != nil {
+		t.Fatalf("NewNonce second: %v", err)
+	}
+	if bytes.Equal(first, second) {
+		t.Fatalf("two NewNonce calls returned identical bytes %x", first)
+	}
+}
+
+// TestNonceCoveredBySignature asserts tampering the signed nonce breaks VerifySignature.
+func TestNonceCoveredBySignature(t *testing.T) {
+	t.Parallel()
+
+	kp := generateSigKeyPair(t, signature.AlgorithmEdDSA)
+	signer, err := signature.NewLocalSigner(kp.priv)
+	if err != nil {
+		t.Fatalf("NewLocalSigner: %v", err)
+	}
+	att := testAttestation(t)
+	att.Nonce = bytes.Repeat([]byte{0x42}, nonceSize)
+	if err := SignAttestation(context.Background(), att, signer, "leaf-key-1"); err != nil {
+		t.Fatalf("SignAttestation: %v", err)
+	}
+	if err := VerifySignature(att, kp.pub); err != nil {
+		t.Fatalf("VerifySignature(fresh nonce) = %v, want nil", err)
+	}
+	tests := []struct {
+		name   string
+		mutate func([]byte) []byte
+	}{
+		{"flipped byte", func(n []byte) []byte { n[0] ^= 0xFF; return n }},
+		{"truncated", func(n []byte) []byte { return n[:len(n)-1] }},
+		{"appended byte", func(n []byte) []byte { return append(n, 0x00) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tampered := *att
+			tampered.Nonce = tt.mutate(append([]byte(nil), att.Nonce...))
+			if err := VerifySignature(&tampered, kp.pub); !errors.Is(err, ErrTamperedAttestation) {
+				t.Errorf("VerifySignature(tampered nonce) = %v, want %v", err, ErrTamperedAttestation)
+			}
+		})
+	}
 }

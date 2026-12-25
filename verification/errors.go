@@ -23,6 +23,7 @@ var (
 	ErrEvidenceIntegrity    = errors.New("verification: evidence integrity failure")
 	ErrProvenanceMismatch   = errors.New("verification: provenance mismatch")
 	ErrCommitmentInvalid    = errors.New("verification: commitment invalid")
+	ErrReplay               = errors.New("verification: replay detected")
 	ErrStructural           = errors.New("verification: structural validation failed")
 )
 

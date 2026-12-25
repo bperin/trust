@@ -18,6 +18,7 @@ const (
 	CheckEvidence       CheckID = 11
 	CheckProvenance     CheckID = 12
 	CheckCommitment     CheckID = 13
+	CheckSingleUse      CheckID = 14
 )
 
 // String returns the check's stable lowercase name.
@@ -49,6 +50,8 @@ func (id CheckID) String() string {
 		return "provenance"
 	case CheckCommitment:
 		return "commitment"
+	case CheckSingleUse:
+		return "single_use"
 	default:
 		return "unknown"
 	}

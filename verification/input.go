@@ -26,8 +26,15 @@ type Inputs struct {
 	Evidence map[string][]byte
 	// Commitments optionally supplies proofs for the configured CommitmentChecker.
 	Commitments []CommitmentProof
+	// SpentChecker optionally reports spent nonces; nil skips CheckSingleUse.
+	SpentChecker SpentChecker
 	// Now is the evaluation instant; zero resolves to time.Now() in the engine.
 	Now time.Time
+}
+
+// SpentChecker reports whether a nonce has already been spent; the consumer owns the store.
+type SpentChecker interface {
+	IsSpent(nonce []byte) (bool, error)
 }
 
 // AuthorityHop is one step of the delegation chain.
