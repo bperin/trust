@@ -90,6 +90,18 @@ type wpCase struct {
 // wpHalfN is n/2 for secp256k1, the [EIP-2] low-s boundary.
 var wpHalfN = new(big.Int).Rsh(secp256k1OrderN, 1)
 
+// wpECDSAOrder returns the group order for a NIST ECDSA algorithm, or nil.
+func wpECDSAOrder(alg Algorithm) *big.Int {
+	switch alg {
+	case AlgorithmES256:
+		return elliptic.P256().Params().N
+	case AlgorithmES384:
+		return elliptic.P384().Params().N
+	default:
+		return nil
+	}
+}
+
 // wpNewCase builds a dispatch case for one Wycheproof test.
 func wpNewCase(t *testing.T, alg Algorithm, key crypto.PublicKey, tc wpTest, rawRS bool) wpCase {
 	t.Helper()
@@ -113,6 +125,17 @@ func wpNewCase(t *testing.T, alg Algorithm, key crypto.PublicKey, tc wpTest, raw
 		// ES256K rejects high-s per [EIP-2]; Wycheproof calls the malleated
 		// pair valid, so the dispatch-layer expectation is the stricter one.
 		if new(big.Int).SetBytes(sig[32:]).Cmp(wpHalfN) > 0 {
+			c.want = false
+			c.note = "high-s is malleable and rejected per [EIP-2]"
+		}
+	}
+	if order := wpECDSAOrder(alg); !rawRS && order != nil {
+		var value struct{ R, S *big.Int }
+		rest, err := asn1.Unmarshal(sig, &value)
+		if err == nil && len(rest) == 0 && value.S != nil &&
+			value.S.Cmp(new(big.Int).Rsh(order, 1)) > 0 {
+			// ES256/ES384 reject high-s per [EIP-2]; Wycheproof calls
+			// the malleated pair valid, so the dispatch layer is stricter.
 			c.want = false
 			c.note = "high-s is malleable and rejected per [EIP-2]"
 		}

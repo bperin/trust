@@ -119,6 +119,11 @@ func CoseSign(payload []byte, key crypto.PrivateKey, opts CoseSignOptions) ([]by
 	if err := msg.Sign(rand.Reader, nil, signer); err != nil {
 		return nil, fmt.Errorf("cose sign: %w", err)
 	}
+	normalized, err := normalizeFixedLowS(keyAlg, msg.Signature)
+	if err != nil {
+		return nil, fmt.Errorf("cose sign: %w", err)
+	}
+	msg.Signature = normalized
 
 	return msg.MarshalCBOR()
 }
@@ -180,6 +185,11 @@ func CoseVerify(coseBytes []byte, key crypto.PublicKey, opts CoseVerifyOptions) 
 	verifier, err := newCoseVerifier(algInt, key)
 	if err != nil {
 		return nil, fmt.Errorf("cose verify: %w", err)
+	}
+
+	// Reject high-S ES256/ES384 signatures as malleable per [EIP-2].
+	if hasHighS(keyAlg, msg.Signature) {
+		return nil, fmt.Errorf("cose verify: %w: high-S ECDSA signature", ErrCoseInvalidSig)
 	}
 
 	if err := msg.Verify(nil, verifier); err != nil {

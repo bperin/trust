@@ -693,6 +693,9 @@ func unmarshalSecp256k1Public(m map[string]any, alg string) (crypto.PublicKey, e
 	if err != nil {
 		return nil, err
 	}
+	if err := validateECPoint(dcrdsecp.S256(), x, y); err != nil {
+		return nil, err
+	}
 	compressed := elliptic.MarshalCompressed(dcrdsecp.S256(), x, y)
 	return secp256k1.NewPublicKey(compressed)
 }
@@ -719,6 +722,9 @@ func unmarshalSecp256k1Private(m map[string]any, alg, dStr string) (crypto.Priva
 	}
 	d, err := decodeInt(dStr)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateECPoint(dcrdsecp.S256(), x, y); err != nil {
 		return nil, err
 	}
 	compressed := elliptic.MarshalCompressed(dcrdsecp.S256(), x, y)
