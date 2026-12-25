@@ -1,6 +1,16 @@
 # PLAN-TRUST-001: Role→Authority compiler
 
-**Version:** 1 (2026-12-24) · **Repo:** `/Users/brian/code/trust` (`dev@ad01a5b`, PR #20 dev→main pending CI) · **Authority:** Brian 2026-12-24 ("work on trust first, sort hierarchical authority and scope") · **Implementation:** not requested — planning only.
+**Version:** 2 (2026-12-25 · OpenZeppelin `AccessManager` admin-tree model) · **Repo:** `/Users/brian/code/trust` (`dev@efce9a0`, `main@2df568e` tagged `v0.5.0`) · **Authority:** Brian 2026-12-25 ("static roles 5-10, everything has a parent like OpenZeppelin AccessManager")
+
+## Redesign v2 — OpenZeppelin AccessManager role model (2026-12-25)
+
+- **Strict admin tree, single parent.** `Role{ Name, Admin, Capabilities }` — `Admin` is the one parent role that *manages* (grants/revokes) this role; root `admin` role has `Admin == ""`. No multi-parent DAG.
+- **Explicit capabilities, no inheritance.** Each role's `Capabilities` are its own; a grantee's effective set is the union of their assigned roles. This removes the "curator inherits admin's `users:*`" escalation and matches OZ (admin manages; function restrictions are per-role).
+- **Grant/Revoke by parent only.** Granting/revoking a role's membership requires the parent (`Admin`) role's subject, enforced by the authority layer: the child grant is signed by the parent's subject and the parent must hold `CapabilityDelegate`.
+- **Verification binding fix.** The chain path must (a) bind each delegated hop's signer to its parent's `Subject` (like the root), and (b) require `CapabilityDelegate` on the parent before accepting a child — closing the self-delegation hole.
+- **Acceptance proof.** An adversarial "Mallory self-delegation" test: Mallory mints a *subset* child of Alice's authority signed by Mallory's own key; the verification pipeline must reject it.
+
+
 
 ## Outcome
 

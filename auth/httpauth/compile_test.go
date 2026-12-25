@@ -14,21 +14,22 @@ import (
 func compileTestRoles(t *testing.T) *RoleSet {
 	t.Helper()
 	roles, err := NewRoleSet([]Role{
-		{Name: "viewer", Capabilities: []string{"series:read"}},
-		{Name: "writer", Capabilities: []string{"series:write", "writer:write"}},
-		{Name: "curator", Parents: []string{"viewer", "writer"}, Capabilities: []string{"search:read", "series:write"}},
-		{Name: "auditor", Capabilities: []string{"audit:read"}},
-		{Name: "reviewer", Parents: []string{"curator", "auditor"}},
-		{Name: "series-wild", Capabilities: []string{"series:*"}},
-		{Name: "all-wild", Capabilities: []string{"*"}},
-		{Name: "payments-wild", Capabilities: []string{"payments:*"}},
-		{Name: "unlisted", Capabilities: []string{"vault:open"}},
-		{Name: "bare", Capabilities: []string{"series"}},
-		{Name: "empty-ns", Capabilities: []string{":read"}},
-		{Name: "empty-name", Capabilities: []string{"series:"}},
-		{Name: "empty-ns-wild", Capabilities: []string{":*"}},
-		{Name: "multiple", Capabilities: []string{"zeta:read", "alpha:zeta", "beta:alpha", "alpha:beta", "alpha:beta"}},
-		{Name: "empty", Capabilities: nil},
+		{Name: "admin", Capabilities: []string{"users:read", "users:write"}},
+		{Name: "viewer", Admin: "admin", Capabilities: []string{"series:read"}},
+		{Name: "writer", Admin: "viewer", Capabilities: []string{"series:write", "writer:write"}},
+		{Name: "curator", Admin: "writer", Capabilities: []string{"search:read", "series:write"}},
+		{Name: "auditor", Admin: "curator", Capabilities: []string{"audit:read"}},
+		{Name: "reviewer", Admin: "auditor", Capabilities: []string{"review:read"}},
+		{Name: "series-wild", Admin: "admin", Capabilities: []string{"series:*"}},
+		{Name: "all-wild", Admin: "admin", Capabilities: []string{"*"}},
+		{Name: "payments-wild", Admin: "admin", Capabilities: []string{"payments:*"}},
+		{Name: "unlisted", Admin: "admin", Capabilities: []string{"vault:open"}},
+		{Name: "bare", Admin: "admin", Capabilities: []string{"series"}},
+		{Name: "empty-ns", Admin: "admin", Capabilities: []string{":read"}},
+		{Name: "empty-name", Admin: "admin", Capabilities: []string{"series:"}},
+		{Name: "empty-ns-wild", Admin: "admin", Capabilities: []string{":*"}},
+		{Name: "multiple", Admin: "admin", Capabilities: []string{"zeta:read", "alpha:zeta", "beta:alpha", "alpha:beta", "alpha:beta"}},
+		{Name: "empty", Admin: "admin", Capabilities: nil},
 	})
 	if err != nil {
 		t.Fatalf("NewRoleSet: %v", err)
@@ -97,14 +98,33 @@ func TestCompileAuthority(t *testing.T) {
 		wantErr   error
 	}{
 		{
-			name:      "multi-parent flatten",
-			roleNames: []string{"reviewer"},
+			name:      "union of explicit role capabilities",
+			roleNames: []string{"viewer", "writer"},
 			want: compileWant([]authority.Capability{
-				{Namespace: "audit", Name: "read"},
-				{Namespace: "search", Name: "read"},
 				{Namespace: "series", Name: "read"},
 				{Namespace: "series", Name: "write"},
 				{Namespace: "writer", Name: "write"},
+			}),
+		},
+		{
+			name:      "curator inherits no capabilities from admin chain",
+			roleNames: []string{"curator"},
+			want: compileWant([]authority.Capability{
+				{Namespace: "search", Name: "read"},
+				{Namespace: "series", Name: "write"},
+			}),
+		},
+		{
+			name:      "grandchild role compiles only own capabilities",
+			roleNames: []string{"auditor"},
+			want:      compileWant([]authority.Capability{{Namespace: "audit", Name: "read"}}),
+		},
+		{
+			name:      "root role compiles only own capabilities",
+			roleNames: []string{"admin"},
+			want: compileWant([]authority.Capability{
+				{Namespace: "users", Name: "read"},
+				{Namespace: "users", Name: "write"},
 			}),
 		},
 		{
@@ -328,35 +348,6 @@ func TestCompileAuthorityScopeDimensions(t *testing.T) {
 	}
 }
 
-func TestRoleSetHas(t *testing.T) {
-	t.Parallel()
-
-	roles := compileTestRoles(t)
-	var nilRoles *RoleSet
-
-	tests := []struct {
-		name     string
-		roles    *RoleSet
-		roleName string
-		want     bool
-	}{
-		{name: "defined role", roles: roles, roleName: "viewer", want: true},
-		{name: "defined role with no capabilities", roles: roles, roleName: "empty", want: true},
-		{name: "unknown role", roles: roles, roleName: "ghost", want: false},
-		{name: "empty role name", roles: roles, roleName: "", want: false},
-		{name: "nil role set", roles: nilRoles, roleName: "viewer", want: false},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := tc.roles.Has(tc.roleName); got != tc.want {
-				t.Fatalf("RoleSet.Has(%q): got %v, want %v", tc.roleName, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestCompileAuthorityNoEscalation(t *testing.T) {
 	t.Parallel()
 
@@ -370,7 +361,9 @@ func TestCompileAuthorityNoEscalation(t *testing.T) {
 		wantErr     error
 	}{
 		{name: "viewer grant remains within admin grant", parentRoles: []string{"all-wild"}, childRoles: []string{"viewer"}},
+		{name: "union of explicit role grants remains within admin grant", parentRoles: []string{"all-wild"}, childRoles: []string{"viewer", "writer"}},
 		{name: "admin grant escalates viewer grant", parentRoles: []string{"viewer"}, childRoles: []string{"all-wild"}, wantErr: delegation.ErrCapabilityEscalation},
+		{name: "descendant writer grant escalates admin role grant", parentRoles: []string{"viewer"}, childRoles: []string{"writer"}, wantErr: delegation.ErrCapabilityEscalation},
 	}
 
 	for _, tc := range tests {

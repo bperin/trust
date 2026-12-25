@@ -38,8 +38,31 @@ func checkChainLink(ctx *checkContext) error {
 			ctx.hop = i
 			return fmt.Errorf("verification: hop %d delegation: %w", i, mapDelegationError(err))
 		}
+		if !hasDelegateCapability(parent) {
+			ctx.hop = i
+			return fmt.Errorf("verification: hop %d delegation: %w", i, ErrCapabilityNotGranted)
+		}
+		if ctx.in.IdentityResolver != nil {
+			if err := bindKeyMatches(ctx, parent.Subject, child.Proof.KeyID, ctx.in.Chain[i].PublicKey); err != nil {
+				ctx.hop = i
+				return fmt.Errorf("verification: hop %d delegation signer: %w", i, err)
+			}
+		}
 	}
 	return nil
+}
+
+// hasDelegateCapability reports whether a holds the delegate capability required to grant a child.
+func hasDelegateCapability(a *authority.Authority) bool {
+	if a == nil {
+		return false
+	}
+	for _, c := range a.Capabilities {
+		if c == authority.CapabilityDelegate {
+			return true
+		}
+	}
+	return false
 }
 
 // mapDelegationError maps a delegation sentinel into the verification taxonomy.

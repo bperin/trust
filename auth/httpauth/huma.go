@@ -105,7 +105,7 @@ func schemeAlternatives(security []map[string][]string, schemeName string) [][]s
 
 func satisfiesAnyAlternative(roles *RoleSet, actorRoles []string, alternatives [][]string) bool {
 	for _, required := range alternatives {
-		if roles.Allows(actorRoles, required...) {
+		if roles.AllowsRoles(actorRoles, required...) {
 			return true
 		}
 	}

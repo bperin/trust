@@ -8,107 +8,170 @@ import (
 	"strings"
 )
 
+// Role tree validation sentinel errors returned by NewRoleSet.
 var (
-	// ErrEmptyRoleName is returned when a Role definition has a blank name.
-	ErrEmptyRoleName = errors.New("httpauth: role name must not be empty")
-	// ErrDuplicateRole is returned when two Role entries share the same name.
-	ErrDuplicateRole = errors.New("httpauth: duplicate role name")
-	// ErrUnknownRoleParent is returned when a Role references an undefined parent role.
-	ErrUnknownRoleParent = errors.New("httpauth: unknown parent role")
-	// ErrRoleCycle is returned when role inheritance contains a cycle.
-	ErrRoleCycle = errors.New("httpauth: role inheritance cycle")
+	ErrEmptyRoleName    = errors.New("httpauth: role name must not be empty")
+	ErrDuplicateRole    = errors.New("httpauth: duplicate role name")
+	ErrUnknownRoleAdmin = errors.New("httpauth: unknown role admin")
+	ErrRoleCycle        = errors.New("httpauth: role admin chain contains a cycle")
+	ErrNoRoot           = errors.New("httpauth: role tree has no root")
+	ErrMultipleRoots    = errors.New("httpauth: role tree has multiple roots")
 )
 
-// Role defines one named role that inherits capabilities from Parents.
+// Role describes one named role with its single admin parent and own capabilities.
 type Role struct {
-	Name         string
-	Parents      []string
-	Capabilities []string
+	Name         string   // unique role name
+	Admin        string   // parent role that manages this role; "" = root
+	Capabilities []string // this role's OWN explicit capabilities (no inheritance)
 }
 
-// RoleSet holds a cycle-free hierarchical role graph with precomputed capability inheritance.
+// RoleSet is a validated strict admin tree of roles with explicit own capabilities.
 type RoleSet struct {
-	capsByRole map[string]map[string]bool
+	roles map[string]Role
+	root  string
 }
 
-// NewRoleSet validates roles for duplicates, unknown parents, and cycles, then
-// flattens inherited capabilities for each role.
+// NewRoleSet validates roles and builds a strict admin tree with exactly one root.
 func NewRoleSet(roles []Role) (*RoleSet, error) {
+	byName, roots, err := indexRoles(roles)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateAdmins(byName); err != nil {
+		return nil, err
+	}
+	if len(roots) > 1 {
+		return nil, fmt.Errorf("%w: %s", ErrMultipleRoots, strings.Join(roots, ", "))
+	}
+	if err := validateAcyclic(byName); err != nil {
+		return nil, err
+	}
+	if len(roots) == 0 {
+		return nil, ErrNoRoot
+	}
+	return &RoleSet{roles: byName, root: roots[0]}, nil
+}
+
+func indexRoles(roles []Role) (map[string]Role, []string, error) {
 	byName := make(map[string]Role, len(roles))
+	var roots []string
 	for _, role := range roles {
 		name := strings.TrimSpace(role.Name)
 		if name == "" {
-			return nil, ErrEmptyRoleName
+			return nil, nil, ErrEmptyRoleName
 		}
 		if _, exists := byName[name]; exists {
-			return nil, fmt.Errorf("%w: %s", ErrDuplicateRole, name)
+			return nil, nil, fmt.Errorf("%w: %s", ErrDuplicateRole, name)
+		}
+		admin := strings.TrimSpace(role.Admin)
+		if admin == "" {
+			roots = append(roots, name)
 		}
 		role.Name = name
+		role.Admin = admin
+		role.Capabilities = slices.Clone(role.Capabilities)
 		byName[name] = role
 	}
-	for _, role := range roles {
-		for _, parent := range role.Parents {
-			if _, ok := byName[parent]; !ok {
-				return nil, fmt.Errorf("%w: %s -> %s", ErrUnknownRoleParent, role.Name, parent)
-			}
+	return byName, roots, nil
+}
+
+func validateAdmins(byName map[string]Role) error {
+	for _, role := range byName {
+		if role.Admin == "" {
+			continue
+		}
+		if _, ok := byName[role.Admin]; !ok {
+			return fmt.Errorf("%w: %s -> %s", ErrUnknownRoleAdmin, role.Name, role.Admin)
 		}
 	}
-	capsByRole := make(map[string]map[string]bool, len(byName))
-	visiting := make(map[string]bool, len(byName))
+	return nil
+}
+
+func validateAcyclic(byName map[string]Role) error {
 	for name := range byName {
-		if _, err := resolveRoleCaps(name, byName, capsByRole, visiting); err != nil {
-			return nil, err
+		seen := make(map[string]bool)
+		for current := name; current != ""; current = byName[current].Admin {
+			if seen[current] {
+				return fmt.Errorf("%w: %s", ErrRoleCycle, current)
+			}
+			seen[current] = true
 		}
 	}
-	return &RoleSet{capsByRole: capsByRole}, nil
+	return nil
 }
 
-func resolveRoleCaps(name string, byName map[string]Role, resolved map[string]map[string]bool, visiting map[string]bool) (map[string]bool, error) {
-	if cached, ok := resolved[name]; ok {
-		return cached, nil
+// Capabilities returns the sorted, deduplicated capabilities owned by roleName.
+func (rs *RoleSet) Capabilities(roleName string) []string {
+	if rs == nil {
+		return nil
 	}
-	if visiting[name] {
-		return nil, fmt.Errorf("%w: %s", ErrRoleCycle, name)
+	if _, ok := rs.roles[roleName]; !ok {
+		return nil
 	}
-	visiting[name] = true
-	role := byName[name]
-	caps := make(map[string]bool, len(role.Capabilities))
-	for _, c := range role.Capabilities {
-		if trimmed := strings.TrimSpace(c); trimmed != "" {
-			caps[trimmed] = true
-		}
-	}
-	for _, parent := range role.Parents {
-		parentCaps, err := resolveRoleCaps(parent, byName, resolved, visiting)
-		if err != nil {
-			return nil, err
-		}
-		for capName := range parentCaps {
-			caps[capName] = true
-		}
-	}
-	delete(visiting, name)
-	resolved[name] = caps
-	return caps, nil
+	return rs.capabilitiesFor([]string{roleName})
 }
 
-// Capabilities returns the sorted deduplicated effective capabilities for roleNames.
-func (rs *RoleSet) Capabilities(roleNames ...string) []string {
-	if rs == nil || len(roleNames) == 0 {
+func (rs *RoleSet) capabilitiesFor(roleNames []string) []string {
+	if rs == nil {
 		return nil
 	}
 	merged := make(map[string]bool)
 	for _, roleName := range roleNames {
-		for capName := range rs.capsByRole[roleName] {
-			merged[capName] = true
+		if role, ok := rs.roles[roleName]; ok {
+			for capability := range capabilitySet(role.Capabilities) {
+				merged[capability] = true
+			}
 		}
 	}
 	out := make([]string, 0, len(merged))
-	for capName := range merged {
-		out = append(out, capName)
+	for capability := range merged {
+		out = append(out, capability)
 	}
 	slices.Sort(out)
 	return out
+}
+
+// Allows reports whether roleName's own capabilities satisfy every capability in required.
+func (rs *RoleSet) Allows(roleName string, required ...string) bool {
+	return rs.AllowsRoles([]string{roleName}, required...)
+}
+
+// AllowsRoles reports whether the union of roleNames' own capabilities satisfies required.
+func (rs *RoleSet) AllowsRoles(roleNames []string, required ...string) bool {
+	if len(required) == 0 {
+		return true
+	}
+	if rs == nil {
+		return false
+	}
+	caps := make(map[string]bool)
+	for _, capability := range rs.capabilitiesFor(roleNames) {
+		caps[capability] = true
+	}
+	return capsSatisfy(caps, required)
+}
+
+func capabilitySet(capabilities []string) map[string]bool {
+	set := make(map[string]bool, len(capabilities))
+	for _, capability := range capabilities {
+		if trimmed := strings.TrimSpace(capability); trimmed != "" {
+			set[trimmed] = true
+		}
+	}
+	return set
+}
+
+func capsSatisfy(caps map[string]bool, required []string) bool {
+	for _, req := range required {
+		ns, _, hasColon := strings.Cut(req, ":")
+		if caps["*"] || caps[req] {
+			continue
+		}
+		if !hasColon || !caps[ns+":*"] {
+			return false
+		}
+	}
+	return true
 }
 
 // Has reports whether roleName is defined in the role set.
@@ -116,47 +179,40 @@ func (rs *RoleSet) Has(roleName string) bool {
 	if rs == nil {
 		return false
 	}
-	_, ok := rs.capsByRole[roleName]
+	_, ok := rs.roles[roleName]
 	return ok
 }
 
-// Allows reports whether roleNames collectively grant every capability in required.
-// Capability matching supports exact names ("series:read"), resource wildcards
-// ("series:*"), and full wildcard ("*").
-func (rs *RoleSet) Allows(roleNames []string, required ...string) bool {
-	if len(required) == 0 {
-		return true
+// Admin returns the admin parent of roleName, or "" for the root and unknown roles.
+func (rs *RoleSet) Admin(roleName string) string {
+	if rs == nil {
+		return ""
 	}
-	if rs == nil || len(roleNames) == 0 {
-		return false
-	}
-	for _, req := range required {
-		if !rs.allowsOne(roleNames, req) {
-			return false
-		}
-	}
-	return true
+	return rs.roles[roleName].Admin
 }
 
-func (rs *RoleSet) allowsOne(roleNames []string, required string) bool {
-	ns, _, hasColon := strings.Cut(required, ":")
-	for _, roleName := range roleNames {
-		caps := rs.capsByRole[roleName]
-		if caps == nil {
-			continue
-		}
-		if caps["*"] || caps[required] {
-			return true
-		}
-		if hasColon && caps[ns+":*"] {
+// Root returns the root role name, or "" for a nil role set.
+func (rs *RoleSet) Root() string {
+	if rs == nil {
+		return ""
+	}
+	return rs.root
+}
+
+// IsAncestor reports whether ancestor is role or lies on role's admin chain.
+func (rs *RoleSet) IsAncestor(ancestor, role string) bool {
+	if rs == nil || !rs.Has(ancestor) || !rs.Has(role) {
+		return false
+	}
+	for current := role; current != ""; current = rs.roles[current].Admin {
+		if current == ancestor {
 			return true
 		}
 	}
 	return false
 }
 
-// RequireCapabilities wraps an http.Handler and requires the actor's inherited roles
-// in roleSet to satisfy every capability in required.
+// RequireCapabilities wraps an http.Handler and requires the actor's roles to satisfy required.
 func RequireCapabilities[A any](rolesFn func(A) []string, roles *RoleSet, required []string, opts ...Option) func(http.Handler) http.Handler {
 	cfg := authConfig{onError: defaultErrorHandler}
 	for _, opt := range opts {
@@ -171,7 +227,7 @@ func RequireCapabilities[A any](rolesFn func(A) []string, roles *RoleSet, requir
 				cfg.onError(w, r, http.StatusUnauthorized, ErrUnauthenticated)
 				return
 			}
-			if rolesFn == nil || roles == nil || !roles.Allows(rolesFn(actor), required...) {
+			if rolesFn == nil || roles == nil || !roles.AllowsRoles(rolesFn(actor), required...) {
 				cfg.onError(w, r, http.StatusForbidden, ErrForbidden)
 				return
 			}

@@ -169,7 +169,7 @@ func buildFixtureWith(t *testing.T, o fixtureOpts) *fixture {
 	if err := setParentFromHash(mid, root); err != nil {
 		t.Fatalf("link mid to root: %v", err)
 	}
-	if err := authority.SignAuthority(ctx, mid, mustSigner(t, midPriv), "mid-key"); err != nil {
+	if err := authority.SignAuthority(ctx, mid, mustSigner(t, rootPriv), "root-key"); err != nil {
 		t.Fatalf("sign mid authority: %v", err)
 	}
 
@@ -182,7 +182,7 @@ func buildFixtureWith(t *testing.T, o fixtureOpts) *fixture {
 	if err := setParentFromHash(leaf, mid); err != nil {
 		t.Fatalf("link leaf to mid: %v", err)
 	}
-	if err := authority.SignAuthority(ctx, leaf, mustSigner(t, leafPriv), "leaf-key"); err != nil {
+	if err := authority.SignAuthority(ctx, leaf, mustSigner(t, midPriv), "mid-key"); err != nil {
 		t.Fatalf("sign leaf authority: %v", err)
 	}
 
@@ -235,8 +235,8 @@ func buildFixtureWith(t *testing.T, o fixtureOpts) *fixture {
 		attPub:   attPub,
 		alg:      alg,
 		chain: []AuthorityHop{
-			{Authority: leaf, PublicKey: leafPub},
-			{Authority: mid, PublicKey: midPub},
+			{Authority: leaf, PublicKey: midPub},
+			{Authority: mid, PublicKey: rootPub},
 			{Authority: root, PublicKey: rootPub},
 		},
 		att:      att,
@@ -248,6 +248,10 @@ func buildFixtureWith(t *testing.T, o fixtureOpts) *fixture {
 	f.resolver.docs[testLeafDID] = &did.Document{
 		ID:                 testLeafDID,
 		VerificationMethod: []did.Method{methodFor(t, testLeafDID, "att-key", attPub)},
+	}
+	f.resolver.docs[testMidDID] = &did.Document{
+		ID:                 testMidDID,
+		VerificationMethod: []did.Method{methodFor(t, testMidDID, "mid-key", midPub)},
 	}
 	f.resolver.docs[testRootDID] = &did.Document{
 		ID:                 testRootDID,
