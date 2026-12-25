@@ -99,6 +99,30 @@ func TestMarshalUnmarshalEAT_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestEAT_NonceRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	att := testAttestation(t)
+	nonce, err := NewNonce()
+	if err != nil {
+		t.Fatalf("NewNonce: %v", err)
+	}
+	att.Nonce = nonce
+	att.Signature = []byte{0xde, 0xad, 0xbe, 0xef}
+
+	token, err := MarshalEAT(att)
+	if err != nil {
+		t.Fatalf("MarshalEAT: %v", err)
+	}
+	got, err := UnmarshalEAT(token)
+	if err != nil {
+		t.Fatalf("UnmarshalEAT: %v", err)
+	}
+	if !bytes.Equal(got.Nonce, nonce) {
+		t.Errorf("Nonce: got %x, want %x", got.Nonce, nonce)
+	}
+}
+
 // TestEATLabels_Pinned pins the CWT and private-use label constants
 // to their exact values — a silent renumbering breaks the wire
 // format.

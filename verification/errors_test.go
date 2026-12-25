@@ -30,6 +30,7 @@ var trustSentinels = []struct {
 	{"ErrProvenanceMismatch", ErrProvenanceMismatch},
 	{"ErrCommitmentInvalid", ErrCommitmentInvalid},
 	{"ErrStructural", ErrStructural},
+	{"ErrReplay", ErrReplay},
 }
 
 var programmerSentinels = []struct {

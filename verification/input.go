@@ -26,7 +26,7 @@ type Inputs struct {
 	Evidence map[string][]byte
 	// Commitments optionally supplies proofs for the configured CommitmentChecker.
 	Commitments []CommitmentProof
-	// SpentChecker optionally reports spent nonces; nil skips CheckSingleUse.
+	// SpentChecker optionally reports spent nonces; nil skips CheckSingleUse. Consumers must make check-and-consume atomic.
 	SpentChecker SpentChecker
 	// Now is the evaluation instant; zero resolves to time.Now() in the engine.
 	Now time.Time
