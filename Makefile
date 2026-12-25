@@ -15,9 +15,27 @@ REQUIRED_SKILLS := \
   ethereum \
   build-web3
 
-.PHONY: all build test vet check-skills
+# go-hygiene ships as a compiled binary on GitHub releases (no source import).
+GO_HYGIENE_VERSION ?= v0.6.0
+GO_HYGIENE ?= bin/go-hygiene
+GO_HYGIENE_OS := $(shell uname -s | tr 'A-Z' 'a-z')
+GO_HYGIENE_ARCH := $(shell uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+GO_HYGIENE_ASSET := go-hygiene_$(GO_HYGIENE_VERSION)_$(GO_HYGIENE_OS)_$(GO_HYGIENE_ARCH).tar.gz
+GO_HYGIENE_URL := https://github.com/bperin/go-hygiene/releases/download/$(GO_HYGIENE_VERSION)/$(GO_HYGIENE_ASSET)
+
+.PHONY: all build test vet check-skills help ensure-hygiene hygiene hygiene-jev
 
 all: build
+
+help:
+	@echo "make all               Build all packages (default)"
+	@echo "make build             Build all packages"
+	@echo "make test              Run Go tests with race detector"
+	@echo "make vet               Run go vet"
+	@echo "make check-skills      Verify required skills exist under SKILLS_HOME"
+	@echo "make ensure-hygiene    Download pinned go-hygiene binary from GitHub releases"
+	@echo "make hygiene           Run go-hygiene check (baseline findings; no --fail-solid)"
+	@echo "make hygiene-jev       Run go-hygiene check with Gemini Decisions semantic triage (--jev)"
 
 build:
 	go build ./...
@@ -27,6 +45,23 @@ test:
 
 vet:
 	go vet ./...
+
+ensure-hygiene:
+	@if [ ! -x "$(GO_HYGIENE)" ]; then \
+		mkdir -p bin; \
+		tmp="$$(mktemp -d)"; \
+		curl -fsSL "$(GO_HYGIENE_URL)" | tar -xz -C "$$tmp" go-hygiene && \
+		mv "$$tmp/go-hygiene" "$(GO_HYGIENE)" && \
+		chmod +x "$(GO_HYGIENE)" && \
+		rm -rf "$$tmp" && \
+		echo "installed $(GO_HYGIENE) ($(GO_HYGIENE_VERSION))"; \
+	fi
+
+hygiene: ensure-hygiene
+	$(GO_HYGIENE) check .
+
+hygiene-jev: ensure-hygiene
+	$(GO_HYGIENE) check --jev .
 
 check-skills:
 	@for skill in $(REQUIRED_SKILLS); do \
