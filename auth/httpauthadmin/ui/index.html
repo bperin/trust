@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>httpauth admin · roles &amp; capabilities</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d5fd0'/%3E%3Cpath d='M9 17l4.5 4.5L23 11' fill='none' stroke='%23fff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f2f4f8; --surface: #ffffff; --surface-2: #f4f6fa;
+    --border: #dbe1e9; --border-strong: #bcc7d4; --text: #17212d; --muted: #5b6878;
+    --accent: #1d5fd0; --accent-ink: #ffffff; --accent-soft: #e8f0fe;
+    --danger: #b42318; --danger-soft: #fdeceb;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 16px rgba(16, 24, 40, 0.05);
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c1118; --surface: #141b24; --surface-2: #1a2431;
+      --border: #293646; --border-strong: #3a4a5d; --text: #e8eff7; --muted: #98a8ba;
+      --accent: #8ab0ff; --accent-ink: #0a1020; --accent-soft: #182a48;
+      --danger: #ff938a; --danger-soft: #3b1d1b;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 20px rgba(0, 0, 0, 0.25);
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); -webkit-text-size-adjust: 100%; }
+  code { font-family: var(--mono); font-size: 0.92em; }
+  .skip { position: absolute; left: -9999px; top: 8px; z-index: 10; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
+  .skip:focus { left: 12px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .masthead { max-width: 1180px; margin: 0 auto; padding: 36px 24px 18px; display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+  .eyebrow { margin: 0; color: var(--accent); font: 600 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+  h1 { margin: 8px 0 10px; font-size: clamp(26px, 4vw, 34px); line-height: 1.15; letter-spacing: -0.02em; }
+  .lede { margin: 0; max-width: 68ch; color: var(--muted); font-size: 14.5px; }
+  .lede code { padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); color: var(--text); }
+  main { max-width: 1180px; margin: 0 auto; padding: 4px 24px 40px; display: flex; flex-direction: column; gap: 18px; }
+  .notice { margin: 0; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+  .notice-error { border-color: var(--danger); background: var(--danger-soft); }
+  .panel { min-width: 0; padding: 20px 22px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+  .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+  h2 { margin: 0 0 4px; font-size: 18px; letter-spacing: -0.01em; }
+  h2:focus { outline: none; }
+  .hint { margin: 0; max-width: 78ch; color: var(--muted); font-size: 13.5px; }
+  .count { flex: none; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .add-role { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+  .field { display: flex; flex: 1 1 210px; flex-direction: column; gap: 5px; min-width: 170px; }
+  .field label { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+  input[type="text"], select { width: 100%; min-width: 0; height: 38px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; }
+  input:disabled, select:disabled { opacity: 0.6; cursor: not-allowed; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn { height: 38px; padding: 7px 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: 600 13.5px/1.2 var(--sans); white-space: nowrap; cursor: pointer; }
+  .btn:hover:not(:disabled) { background: var(--surface-2); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+  .btn-primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.07); }
+  .btn-danger { height: auto; padding: 5px 9px; border-color: transparent; background: transparent; color: var(--danger); font-size: 12.5px; }
+  .btn-danger:hover:not(:disabled) { border-color: var(--danger); background: var(--danger-soft); }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+  table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 14px; }
+  .roles th { padding: 9px 12px; border-bottom: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-align: left; text-transform: uppercase; white-space: nowrap; }
+  .roles td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .roles tr:last-child td, .matrix tbody tr:last-child > * { border-bottom: 0; }
+  .roles th.actions, .roles td.actions { text-align: right; }
+  .role-name { font-weight: 600; overflow-wrap: anywhere; }
+  .badge { display: inline-block; margin-left: 5px; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 700 10.5px/1.4 var(--sans); letter-spacing: 0.07em; text-transform: uppercase; vertical-align: middle; }
+  .chip { display: inline-block; margin: 2px 4px 2px 0; padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .admin-select { width: auto; max-width: 220px; height: 32px; padding: 3px 8px; font-size: 13px; }
+  .empty { margin: 0; padding: 18px; border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--muted); font-size: 14px; text-align: center; }
+  .matrix-wrap { max-height: 70vh; overflow: auto; }
+  .matrix { border-collapse: separate; border-spacing: 0; }
+  .matrix thead th { position: sticky; z-index: 3; padding: 0 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); white-space: nowrap; }
+  .matrix thead tr:first-child th { top: 0; height: 30px; }
+  .matrix thead tr:nth-child(2) th { top: 30px; height: 34px; }
+  .matrix thead th.role-col { left: 0; z-index: 5; text-align: left; }
+  .matrix thead th.corner { top: 0; border-right: 1px solid var(--border); color: var(--muted); font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+  .matrix th.group { border-left: 1px solid var(--border); color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-align: center; text-transform: uppercase; }
+  .matrix th.group-extra { font-style: italic; }
+  .matrix th.cap-head { color: var(--text); font: 600 12px/1.2 var(--mono); text-align: center; }
+  .matrix th.cap-head-extra { color: var(--muted); }
+  .matrix tbody th.role-col { position: sticky; left: 0; z-index: 2; padding: 8px 12px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface); font-weight: 500; text-align: left; }
+  .matrix tbody td.cell { min-width: 66px; padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: center; }
+  .matrix tbody tr:hover > * { background: var(--surface-2); }
+  .matrix input[type="checkbox"] { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .matrix input[type="checkbox"]:disabled { cursor: not-allowed; }
+  .footer { max-width: 1180px; margin: 0 auto; padding: 0 24px 36px; color: var(--muted); font-size: 12.5px; }
+  .footer p { margin: 0; }
+  .footer code { margin: 0 2px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-2); color: var(--text); }
+  @media (max-width: 720px) {
+    .masthead { flex-direction: column; padding: 24px 16px 14px; }
+    main { padding: 4px 16px 28px; }
+    .panel { padding: 16px 14px; }
+    .panel-head { flex-direction: column; gap: 8px; }
+    .add-role { align-items: stretch; }
+    .field { flex-basis: 100%; }
+    .add-role .btn { width: 100%; }
+    .footer { padding: 0 16px 28px; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <div>
+    <p class="eyebrow">auth / httpauthadmin</p>
+    <h1>Role &amp; capability admin</h1>
+    <p class="lede">Shape the role admin tree and grant capabilities per role. Every edit goes straight to the <code>Store</code> your application supplies; this handler keeps no state of its own.</p>
+  </div>
+  <button id="refresh" class="btn" type="button" data-focus="refresh">Refresh</button>
+</header>
+<main id="main">
+  <noscript><p class="notice notice-error">This admin UI needs JavaScript enabled.</p></noscript>
+  <p id="error" class="notice notice-error" role="alert" hidden></p>
+  <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+  <section class="panel" aria-labelledby="roles-title">
+    <div class="panel-head">
+      <div>
+        <h2 id="roles-title" tabindex="-1">Roles</h2>
+        <p class="hint">Each role names one admin parent; exactly one role is the root. Capabilities are the role's own grants and are not inherited from its admin.</p>
+      </div>
+      <span id="role-count" class="count">0 roles</span>
+    </div>
+    <form id="add-role" class="add-role" autocomplete="off">
+      <div class="field"><label for="new-role-name">New role name</label><input id="new-role-name" name="name" type="text" placeholder="e.g. editor" spellcheck="false" autocapitalize="none" data-focus="add-name"></div>
+      <div class="field"><label for="new-role-admin">Admin parent</label><select id="new-role-admin" name="admin" data-focus="add-admin"></select></div>
+      <button id="add-role-submit" class="btn btn-primary" type="submit" data-focus="add-submit">Add role</button>
+    </form>
+    <p id="roles-empty" class="empty" hidden><strong>No roles yet.</strong> Add the root role above to start building the tree.</p>
+    <div id="roles-wrap" class="table-wrap" hidden>
+      <table class="roles">
+        <caption class="sr-only">Roles with their admin parent and granted capabilities</caption>
+        <thead><tr><th scope="col">Role</th><th scope="col">Admin</th><th scope="col">Capabilities</th><th scope="col" class="actions"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody id="roles-body"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="matrix-title">
+    <div class="panel-head">
+      <div>
+        <h2 id="matrix-title">Capability matrix</h2>
+        <p class="hint">Rows are roles; columns are the capabilities in the consumer's catalog. Toggling a cell grants or revokes that capability and saves immediately. Wildcard or unlisted grants a role already holds appear under &ldquo;Outside catalog&rdquo;.</p>
+      </div>
+    </div>
+    <p id="matrix-empty" class="empty" hidden></p>
+    <div id="matrix-wrap" class="table-wrap matrix-wrap" hidden>
+      <table class="matrix">
+        <caption class="sr-only">Capability matrix: roles by catalog capability</caption>
+        <thead id="matrix-head"></thead>
+        <tbody id="matrix-body"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<footer class="footer">
+  <p>Stateless admin surface · <code>GET /api/roles</code> · <code>PUT /api/roles</code> · <code>DELETE /api/roles/{name}</code></p>
+</footer>
+<script>
+  window.__HTTPAUTH_ADMIN__ = { catalog: /*__CATALOG__*/[] };
+</script>
+<script>
+(() => {
+  'use strict';
+  const boot = window.__HTTPAUTH_ADMIN__ || {};
+  const catalog = Array.from(new Set((Array.isArray(boot.catalog) ? boot.catalog : []).filter((item) => typeof item === 'string'))).sort();
+  const state = { roles: [] };
+  let busy = false;
+  let adminChoice = null;
+  let focusKey = null;
+  const byId = (id) => document.getElementById(id);
+  const el = {
+    error: byId('error'), notice: byId('notice'), refresh: byId('refresh'),
+    form: byId('add-role'), name: byId('new-role-name'), admin: byId('new-role-admin'),
+    addButton: byId('add-role-submit'), roleCount: byId('role-count'), rolesTitle: byId('roles-title'),
+    rolesBody: byId('roles-body'), rolesWrap: byId('roles-wrap'), rolesEmpty: byId('roles-empty'),
+    matrixHead: byId('matrix-head'), matrixBody: byId('matrix-body'),
+    matrixWrap: byId('matrix-wrap'), matrixEmpty: byId('matrix-empty'),
+  };
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function setNotice(message) {
+    el.notice.textContent = message;
+    el.notice.hidden = message === '';
+    el.error.textContent = '';
+    el.error.hidden = true;
+  }
+  function setError(message) {
+    el.error.textContent = message;
+    el.error.hidden = message === '';
+    el.notice.textContent = '';
+    el.notice.hidden = true;
+  }
+  async function request(method, path, body) {
+    const headers = { Accept: 'application/json' };
+    const init = { method, headers };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, init);
+    const raw = await response.text();
+    if (!response.ok) {
+      let message = raw.trim();
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.error === 'string') message = parsed.error;
+      } catch {}
+      throw new Error(message || `${method} ${path} failed (${response.status})`);
+    }
+    return raw ? JSON.parse(raw) : null;
+  }
+  function asRole(value) {
+    const role = value && typeof value === 'object' ? value : {};
+    return {
+      Name: typeof role.Name === 'string' ? role.Name : '',
+      Admin: typeof role.Admin === 'string' ? role.Admin : '',
+      Capabilities: Array.isArray(role.Capabilities) ? role.Capabilities.slice() : [],
+    };
+  }
+  async function refresh() {
+    const roles = await request('GET', '/api/roles');
+    state.roles = Array.isArray(roles) ? roles.map(asRole) : [];
+  }
+  async function run(action, successMessage) {
+    if (busy) return false;
+    busy = true;
+    setNotice('');
+    render();
+    try {
+      await action();
+      await refresh();
+      setNotice(successMessage);
+      return true;
+    } catch (err) {
+      try { await refresh(); } catch {}
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  function sortedRoles() {
+    return state.roles.slice().sort((a, b) => a.Name.localeCompare(b.Name));
+  }
+  function fillAdminOptions(select, current, exclude, rootLabel) {
+    select.replaceChildren();
+    const root = make('option', '', rootLabel);
+    root.value = '';
+    select.append(root);
+    for (const role of sortedRoles()) {
+      if (role.Name === exclude) continue;
+      const option = make('option', '', role.Name);
+      option.value = role.Name;
+      select.append(option);
+    }
+    if (current !== '' && !Array.from(select.options).some((option) => option.value === current)) {
+      const missing = make('option', '', `${current} (missing)`);
+      missing.value = current;
+      select.append(missing);
+    }
+    select.value = current;
+  }
+  function render() {
+    const active = document.activeElement;
+    if (active && active.getAttribute) {
+      const key = active.getAttribute('data-focus');
+      if (key) focusKey = key;
+    }
+    el.refresh.disabled = busy;
+    renderAddForm();
+    renderRolesTable();
+    renderMatrix();
+    if (busy || !focusKey) return;
+    const target = Array.from(document.querySelectorAll('[data-focus]')).find((node) => node.getAttribute('data-focus') === focusKey);
+    focusKey = null;
+    if (target && !target.disabled) target.focus();
+  }
+  function renderAddForm() {
+    el.name.disabled = busy;
+    el.admin.disabled = busy;
+    el.addButton.disabled = busy;
+    const rootRole = state.roles.find((role) => role.Admin === '');
+    let desired = adminChoice;
+    if (desired === null || (desired !== '' && !state.roles.some((role) => role.Name === desired))) {
+      desired = rootRole ? rootRole.Name : '';
+    }
+    fillAdminOptions(el.admin, desired, null, 'No admin (root role)');
+  }
+  function renderRolesTable() {
+    const roles = sortedRoles();
+    el.roleCount.textContent = `${roles.length} ${roles.length === 1 ? 'role' : 'roles'}`;
+    el.rolesBody.replaceChildren();
+    el.rolesWrap.hidden = roles.length === 0;
+    el.rolesEmpty.hidden = roles.length > 0;
+    for (const role of roles) {
+      const row = make('tr');
+      const nameCell = make('td');
+      nameCell.append(make('code', 'role-name', role.Name));
+      if (role.Admin === '') nameCell.append(make('span', 'badge', 'root'));
+      const adminCell = make('td');
+      const select = make('select', 'admin-select');
+      select.disabled = busy;
+      select.dataset.focus = `admin:${role.Name}`;
+      select.setAttribute('aria-label', `Admin parent for role ${role.Name}`);
+      fillAdminOptions(select, role.Admin, role.Name, 'No admin (root)');
+      select.addEventListener('change', () => changeAdmin(role, select.value));
+      adminCell.append(select);
+      const capsCell = make('td');
+      if (role.Capabilities.length === 0) {
+        capsCell.append(make('span', 'muted', 'None'));
+      } else {
+        for (const capability of role.Capabilities) capsCell.append(make('code', 'chip', capability));
+      }
+      const actionCell = make('td', 'actions');
+      const remove = make('button', 'btn btn-danger', 'Delete');
+      remove.type = 'button';
+      remove.disabled = busy;
+      remove.dataset.focus = `delete:${role.Name}`;
+      remove.setAttribute('aria-label', `Delete role ${role.Name}`);
+      remove.addEventListener('click', () => deleteRole(role));
+      actionCell.append(remove);
+      row.append(nameCell, adminCell, capsCell, actionCell);
+      el.rolesBody.append(row);
+    }
+  }
+  function showMatrixEmpty(message) {
+    el.matrixWrap.hidden = true;
+    el.matrixEmpty.hidden = false;
+    el.matrixEmpty.textContent = message;
+  }
+  function renderMatrix() {
+    const roles = sortedRoles();
+    el.matrixHead.replaceChildren();
+    el.matrixBody.replaceChildren();
+    const known = new Set(catalog);
+    const extras = Array.from(new Set(roles.flatMap((role) => role.Capabilities).filter((capability) => !known.has(capability)))).sort();
+    const columns = catalog.concat(extras);
+    if (roles.length === 0) {
+      showMatrixEmpty('No roles yet. Add a role to start granting capabilities.');
+      return;
+    }
+    if (columns.length === 0) {
+      showMatrixEmpty('The capability catalog is empty, so there are no capability columns to show yet.');
+      return;
+    }
+    el.matrixEmpty.hidden = true;
+    el.matrixWrap.hidden = false;
+    const headRow = make('tr');
+    const corner = make('th', 'role-col corner', 'Role');
+    corner.scope = 'col';
+    corner.rowSpan = 2;
+    headRow.append(corner);
+    const groups = new Map();
+    for (const capability of catalog) {
+      const cut = capability.indexOf(':');
+      const namespace = cut === -1 ? 'other' : capability.slice(0, cut) || 'other';
+      if (!groups.has(namespace)) groups.set(namespace, []);
+      groups.get(namespace).push(capability);
+    }
+    for (const [namespace, capabilities] of groups) {
+      const cell = make('th', 'group', namespace);
+      cell.scope = 'colgroup';
+      cell.colSpan = capabilities.length;
+      headRow.append(cell);
+    }
+    if (extras.length > 0) {
+      const cell = make('th', 'group group-extra', 'Outside catalog');
+      cell.scope = 'colgroup';
+      cell.colSpan = extras.length;
+      headRow.append(cell);
+    }
+    const capRow = make('tr');
+    for (const capability of catalog) {
+      const cut = capability.indexOf(':');
+      const cell = make('th', 'cap-head', cut === -1 ? capability : capability.slice(cut + 1));
+      cell.scope = 'col';
+      cell.title = capability;
+      capRow.append(cell);
+    }
+    for (const capability of extras) {
+      const cell = make('th', 'cap-head cap-head-extra', capability);
+      cell.scope = 'col';
+      cell.title = capability;
+      capRow.append(cell);
+    }
+    el.matrixHead.append(headRow, capRow);
+    for (const role of roles) {
+      const row = make('tr');
+      const roleCell = make('th', 'role-col');
+      roleCell.scope = 'row';
+      roleCell.append(make('code', 'role-name', role.Name));
+      row.append(roleCell);
+      for (const capability of columns) {
+        const cell = make('td', 'cell');
+        const box = make('input');
+        box.type = 'checkbox';
+        box.checked = role.Capabilities.includes(capability);
+        box.disabled = busy;
+        box.dataset.focus = `cap:${role.Name}:${capability}`;
+        box.setAttribute('aria-label', `${capability} for role ${role.Name}`);
+        box.addEventListener('change', () => toggleCapability(role, capability, box.checked));
+        cell.append(box);
+        row.append(cell);
+      }
+      el.matrixBody.append(row);
+    }
+  }
+  async function addRole(event) {
+    event.preventDefault();
+    if (busy) return;
+    const name = el.name.value.trim();
+    if (!name) {
+      setError('Enter a role name first.');
+      el.name.focus();
+      return;
+    }
+    if (state.roles.some((role) => role.Name === name)) {
+      setError(`Role "${name}" already exists. Edit it in the table instead.`);
+      el.name.focus();
+      return;
+    }
+    const admin = el.admin.value;
+    const added = await run(
+      () => request('PUT', '/api/roles', { Name: name, Admin: admin, Capabilities: [] }),
+      `Added role "${name}".`
+    );
+    if (added) {
+      el.name.value = '';
+      el.name.focus();
+    }
+  }
+  async function deleteRole(role) {
+    if (busy) return;
+    const children = state.roles.filter((candidate) => candidate.Admin === role.Name).map((candidate) => candidate.Name);
+    let question = `Delete role "${role.Name}"?`;
+    if (children.length > 0) {
+      question += `\n\n${children.length} role(s) still name it as admin: ${children.join(', ')}. They keep that parent until you reassign them.`;
+    }
+    if (!window.confirm(question)) return;
+    const deleted = await run(
+      () => request('DELETE', `/api/roles/${encodeURIComponent(role.Name)}`),
+      `Deleted role "${role.Name}".`
+    );
+    if (deleted) el.rolesTitle.focus();
+  }
+  function changeAdmin(role, admin) {
+    if (busy || admin === role.Admin) {
+      render();
+      return;
+    }
+    role.Admin = admin;
+    run(
+      () => request('PUT', '/api/roles', { Name: role.Name, Admin: role.Admin, Capabilities: role.Capabilities.slice() }),
+      admin === '' ? `"${role.Name}" is now the root role.` : `"${role.Name}" now reports to "${admin}".`
+    );
+  }
+  function toggleCapability(role, capability, granted) {
+    if (busy) {
+      render();
+      return;
+    }
+    const capabilities = new Set(role.Capabilities);
+    if (granted) capabilities.add(capability);
+    else capabilities.delete(capability);
+    role.Capabilities = Array.from(capabilities).sort();
+    run(
+      () => request('PUT', '/api/roles', { Name: role.Name, Admin: role.Admin, Capabilities: role.Capabilities.slice() }),
+      granted ? `Granted ${capability} to "${role.Name}".` : `Revoked ${capability} from "${role.Name}".`
+    );
+  }
+  async function init() {
+    busy = true;
+    render();
+    try {
+      await refresh();
+      setNotice('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+  el.refresh.addEventListener('click', () => { run(async () => {}, 'Roles reloaded.'); });
+  el.form.addEventListener('submit', addRole);
+  el.admin.addEventListener('change', () => { adminChoice = el.admin.value; });
+  init();
+})();</script>
+</body>
+</html>
