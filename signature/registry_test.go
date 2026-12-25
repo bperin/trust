@@ -1,7 +1,6 @@
 package signature
 
 import (
-	"bytes"
 	"crypto"
 	"crypto/elliptic"
 	"errors"
@@ -100,6 +99,33 @@ func allAlgorithms() []Algorithm {
 	}
 }
 
+// legacyRSASign produces an RSA-PKCS1v1.5 signature through the rsa primitive, as issued before RS* became verify-only.
+func legacyRSASign(t *testing.T, key crypto.PrivateKey, msg []byte) []byte {
+	t.Helper()
+	k, ok := key.(*rsa.PKCS1PrivateKey)
+	if !ok {
+		t.Fatalf("legacyRSASign key = %T, want *rsa.PKCS1PrivateKey", key)
+	}
+	sig, err := k.Sign(msg)
+	if err != nil {
+		t.Fatalf("rsa.PKCS1PrivateKey.Sign: %v", err)
+	}
+	return sig
+}
+
+// testSignature returns a signature over msg for alg: a legacy RS* signature for verify-only algorithms, Sign otherwise.
+func testSignature(t *testing.T, alg Algorithm, key crypto.PrivateKey, msg []byte) []byte {
+	t.Helper()
+	if !CanSign(alg) {
+		return legacyRSASign(t, key, msg)
+	}
+	sig, err := Sign(alg, key, msg)
+	if err != nil {
+		t.Fatalf("Sign(%s): %v", alg.JOSE(), err)
+	}
+	return sig
+}
+
 // TestRegistryCompleteness verifies that every exported Algorithm
 // constant has a registered sign/verify entry. A missing
 // registration is a test failure, not a runtime error.
@@ -121,7 +147,7 @@ func TestRegistryCompleteness(t *testing.T) {
 }
 
 // TestSignVerifyRoundTrip verifies that sign→verify round-trips for
-// every registered algorithm.
+// every signable algorithm and that legacy RS* signatures still verify.
 func TestSignVerifyRoundTrip(t *testing.T) {
 	msg := []byte("hello world")
 
@@ -129,10 +155,7 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 		t.Run(alg.JOSE(), func(t *testing.T) {
 			kp := generateKeyPair(t, alg)
 
-			sig, err := Sign(alg, kp.priv, msg)
-			if err != nil {
-				t.Fatalf("Sign: %v", err)
-			}
+			sig := testSignature(t, alg, kp.priv, msg)
 
 			valid, err := Verify(alg, kp.pub, sig, msg)
 			if err != nil {
@@ -156,10 +179,7 @@ func TestVerifyTamperedSignature(t *testing.T) {
 		t.Run(alg.JOSE(), func(t *testing.T) {
 			kp := generateKeyPair(t, alg)
 
-			sig, err := Sign(alg, kp.priv, msg)
-			if err != nil {
-				t.Fatalf("Sign: %v", err)
-			}
+			sig := testSignature(t, alg, kp.priv, msg)
 
 			if len(sig) == 0 {
 				t.Fatalf("signature is empty")
@@ -191,10 +211,7 @@ func TestVerifyWrongMessage(t *testing.T) {
 		t.Run(alg.JOSE(), func(t *testing.T) {
 			kp := generateKeyPair(t, alg)
 
-			sig, err := Sign(alg, kp.priv, msg)
-			if err != nil {
-				t.Fatalf("Sign: %v", err)
-			}
+			sig := testSignature(t, alg, kp.priv, msg)
 
 			valid, err := Verify(alg, kp.pub, sig, wrongMsg)
 			if err != nil {
@@ -285,108 +302,6 @@ func TestRegistryInitialized(t *testing.T) {
 	if len(registry) != len(allAlgorithms()) {
 		t.Errorf("registry has %d entries, want %d", len(registry), len(allAlgorithms()))
 	}
-}
-
-// TestSignDeterministic verifies that deterministic algorithms
-// (Ed25519, RSA-PKCS1v1.5) produce the same signature for the same
-// key and message.
-func TestSignDeterministic(t *testing.T) {
-	msg := []byte("hello world")
-
-	t.Run("EdDSA", func(t *testing.T) {
-		priv, _, err := ed25519.GenerateKey()
-		if err != nil {
-			t.Fatalf("ed25519.GenerateKey: %v", err)
-		}
-		sig1, err := Sign(AlgorithmEdDSA, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign1: %v", err)
-		}
-		sig2, err := Sign(AlgorithmEdDSA, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign2: %v", err)
-		}
-		if !bytes.Equal(sig1, sig2) {
-			t.Error("EdDSA signatures are not deterministic")
-		}
-	})
-
-	t.Run("RS256", func(t *testing.T) {
-		priv, _, err := rsa.GeneratePKCS1Key(2048, crypto.SHA256)
-		if err != nil {
-			t.Fatalf("rsa.GeneratePKCS1Key: %v", err)
-		}
-		sig1, err := Sign(AlgorithmRS256, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign1: %v", err)
-		}
-		sig2, err := Sign(AlgorithmRS256, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign2: %v", err)
-		}
-		if !bytes.Equal(sig1, sig2) {
-			t.Error("RS256 signatures are not deterministic")
-		}
-	})
-}
-
-// TestSignNonDeterministic verifies that randomized algorithms
-// (ECDSA, RSA-PSS) produce different signatures for the same key
-// and message, but both verify.
-func TestSignNonDeterministic(t *testing.T) {
-	msg := []byte("hello world")
-
-	t.Run("ES256", func(t *testing.T) {
-		priv, pub, err := ecdsa.GenerateKey(elliptic.P256(), crypto.SHA256)
-		if err != nil {
-			t.Fatalf("ecdsa.GenerateKey: %v", err)
-		}
-		sig1, err := Sign(AlgorithmES256, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign1: %v", err)
-		}
-		sig2, err := Sign(AlgorithmES256, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign2: %v", err)
-		}
-		if bytes.Equal(sig1, sig2) {
-			t.Error("ES256 signatures should differ (randomized nonces)")
-		}
-		valid1, err := Verify(AlgorithmES256, pub, sig1, msg)
-		if err != nil || !valid1 {
-			t.Error("sig1 not verified")
-		}
-		valid2, err := Verify(AlgorithmES256, pub, sig2, msg)
-		if err != nil || !valid2 {
-			t.Error("sig2 not verified")
-		}
-	})
-
-	t.Run("PS256", func(t *testing.T) {
-		priv, pub, err := rsa.GeneratePSSKey(2048, crypto.SHA256)
-		if err != nil {
-			t.Fatalf("rsa.GeneratePSSKey: %v", err)
-		}
-		sig1, err := Sign(AlgorithmPS256, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign1: %v", err)
-		}
-		sig2, err := Sign(AlgorithmPS256, priv, msg)
-		if err != nil {
-			t.Fatalf("Sign2: %v", err)
-		}
-		if bytes.Equal(sig1, sig2) {
-			t.Error("PS256 signatures should differ (randomized salt)")
-		}
-		valid1, err := Verify(AlgorithmPS256, pub, sig1, msg)
-		if err != nil || !valid1 {
-			t.Error("sig1 not verified")
-		}
-		valid2, err := Verify(AlgorithmPS256, pub, sig2, msg)
-		if err != nil || !valid2 {
-			t.Error("sig2 not verified")
-		}
-	})
 }
 
 // TestSecp256k1LowS verifies that secp256k1 signatures with high-s

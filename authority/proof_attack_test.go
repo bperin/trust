@@ -113,9 +113,13 @@ func attackSignedAuthority(t *testing.T, key crypto.PrivateKey) *Authority {
 	return auth
 }
 
-// attackSigner wraps key in a LocalSigner, failing the test on error.
+// attackSigner wraps key in a LocalSigner, or in a test-only legacy crypto/rsa
+// signer for the verify-only RS* keys, failing the test on error.
 func attackSigner(t *testing.T, key crypto.PrivateKey) signature.Signer {
 	t.Helper()
+	if pkcs1, ok := key.(*rsa.PKCS1PrivateKey); ok {
+		return &legacyRSASigner{t: t, priv: pkcs1, pub: pkcs1.Public()}
+	}
 	s, err := signature.NewLocalSigner(key)
 	if err != nil {
 		t.Fatalf("NewLocalSigner: got %v, want nil", err)

@@ -40,9 +40,7 @@ type LocalSigner struct {
 	alg Algorithm
 }
 
-// NewLocalSigner constructs a LocalSigner for the given trust
-// private-key type. It returns an error for a nil key, a
-// non-signing key, or any unrecognized key type.
+// NewLocalSigner constructs a LocalSigner for a signable trust private-key type; RS* keys return ErrSigningDisabled.
 func NewLocalSigner(key crypto.PrivateKey) (*LocalSigner, error) {
 	if key == nil {
 		return nil, fmt.Errorf("signature: NewLocalSigner: nil private key")
@@ -50,6 +48,9 @@ func NewLocalSigner(key crypto.PrivateKey) (*LocalSigner, error) {
 	alg, err := AlgorithmForPrivateKey(key)
 	if err != nil {
 		return nil, fmt.Errorf("signature: NewLocalSigner: %w", err)
+	}
+	if !CanSign(alg) {
+		return nil, fmt.Errorf("signature: NewLocalSigner: %w: %s", ErrSigningDisabled, algName(alg))
 	}
 	pub, err := publicKeyForPrivateKey(key)
 	if err != nil {

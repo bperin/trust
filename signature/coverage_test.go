@@ -59,12 +59,18 @@ func TestVerifyCoverage(t *testing.T) {
 			foreign := generateKeyPair(t, foreignKeyAlg(alg))
 			msg := coverageMessage(alg)
 
-			sig, err := Sign(alg, kp.priv, msg)
-			if err != nil {
-				t.Fatalf("Sign(%s): %v", alg.JOSE(), err)
-			}
+			sig := testSignature(t, alg, kp.priv, msg)
 			if len(sig) == 0 {
 				t.Fatalf("Sign(%s): returned an empty signature", alg.JOSE())
+			}
+
+			if !CanSign(alg) {
+				t.Run("signing_disabled", func(t *testing.T) {
+					_, err := Sign(alg, kp.priv, msg)
+					if !errors.Is(err, ErrSigningDisabled) {
+						t.Errorf("Sign(%s) err = %v, want errors.Is(_, ErrSigningDisabled)", alg.JOSE(), err)
+					}
+				})
 			}
 
 			t.Run("valid_signature", func(t *testing.T) {
@@ -95,10 +101,7 @@ func TestVerifyCoverage(t *testing.T) {
 			})
 
 			t.Run("empty_message", func(t *testing.T) {
-				emptySig, err := Sign(alg, kp.priv, nil)
-				if err != nil {
-					t.Fatalf("Sign(%s, nil msg): %v", alg.JOSE(), err)
-				}
+				emptySig := testSignature(t, alg, kp.priv, nil)
 				valid, err := Verify(alg, kp.pub, emptySig, nil)
 				if err != nil || !valid {
 					t.Fatalf("Verify(%s) over an empty message = (%v, %v), want (true, nil)",
@@ -111,10 +114,7 @@ func TestVerifyCoverage(t *testing.T) {
 
 			t.Run("one_byte_message", func(t *testing.T) {
 				oneByte := []byte{0x2A}
-				shortSig, err := Sign(alg, kp.priv, oneByte)
-				if err != nil {
-					t.Fatalf("Sign(%s, 1-byte msg): %v", alg.JOSE(), err)
-				}
+				shortSig := testSignature(t, alg, kp.priv, oneByte)
 				valid, err := Verify(alg, kp.pub, shortSig, oneByte)
 				if err != nil || !valid {
 					t.Fatalf("Verify(%s) over a 1-byte message = (%v, %v), want (true, nil)",

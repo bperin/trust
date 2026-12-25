@@ -60,14 +60,14 @@ func algForPublicKey(key crypto.PublicKey) Algorithm {
 	return alg
 }
 
-// Sign produces a signature over msg using the given algorithm and
-// private key. It returns ErrAlgorithmNotRegistered if the algorithm
-// has no registration, or ErrAlgMismatch if the key type does not
-// match the algorithm.
+// Sign produces a signature over msg using alg and key; RS256, RS384, and RS512 are verify-only and return ErrSigningDisabled.
 func Sign(alg Algorithm, key crypto.PrivateKey, msg []byte) ([]byte, error) {
 	entry, ok := registry[alg]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrAlgorithmNotRegistered, algName(alg))
+	}
+	if !CanSign(alg) {
+		return nil, fmt.Errorf("%w: %s", ErrSigningDisabled, algName(alg))
 	}
 	return entry.sign(key, msg)
 }

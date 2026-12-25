@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto"
 	"crypto/elliptic"
+	"crypto/rand"
+	stdrsa "crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -319,9 +321,50 @@ func setParentFromHash(auth, parent *authority.Authority) error {
 	return nil
 }
 
-// mustSigner wraps a private key in a LocalSigner or fails the test.
+// legacyRSASignature signs digest with the stdlib RSA PKCS#1 v1.5 primitive
+// directly, hashing it with the key's bound hash. RS256/384/512 are
+// verify-only in the signature package, so fixtures produce old RS* signatures
+// here instead of through signature.NewLocalSigner or signature.Sign.
+func legacyRSASignature(t *testing.T, priv crypto.PrivateKey, digest []byte) []byte {
+	t.Helper()
+	key, ok := priv.(*rsa.PKCS1PrivateKey)
+	if !ok {
+		t.Fatalf("legacyRSASignature: key = %T, want *rsa.PKCS1PrivateKey", priv)
+	}
+	hash := key.Hash()
+	h := hash.New()
+	h.Write(digest)
+	sig, err := stdrsa.SignPKCS1v15(rand.Reader, key.StdKey(), hash, h.Sum(nil))
+	if err != nil {
+		t.Fatalf("legacyRSASignature: SignPKCS1v15: %v", err)
+	}
+	return sig
+}
+
+// legacyRSASigner is a test-only signature.Signer for the verify-only RS*
+// algorithms. It signs through legacyRSASignature, never signature.Sign.
+type legacyRSASigner struct {
+	t    *testing.T
+	priv crypto.PrivateKey
+	pub  crypto.PublicKey
+}
+
+var _ signature.Signer = (*legacyRSASigner)(nil)
+
+func (s *legacyRSASigner) PublicKey(context.Context) (crypto.PublicKey, error) { return s.pub, nil }
+
+func (s *legacyRSASigner) Sign(_ context.Context, digest []byte) ([]byte, error) {
+	return legacyRSASignature(s.t, s.priv, digest), nil
+}
+
+// mustSigner wraps a private key in a LocalSigner or fails the test. RSA-PKCS1
+// keys use a test-only legacy crypto/rsa signer because RS256/384/512 are
+// verify-only in the signature package.
 func mustSigner(t *testing.T, key crypto.PrivateKey) signature.Signer {
 	t.Helper()
+	if pkcs1, ok := key.(*rsa.PKCS1PrivateKey); ok {
+		return &legacyRSASigner{t: t, priv: pkcs1, pub: pkcs1.Public()}
+	}
 	s, err := signature.NewLocalSigner(key)
 	if err != nil {
 		t.Fatalf("NewLocalSigner: %v", err)
