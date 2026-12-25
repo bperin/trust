@@ -6,7 +6,7 @@
 // maintained, and adds zero new transitive deps (depends only on
 // fxamacker/cbor and x448/float16, both already present). It covers
 // the standard algorithm set (EdDSA, ES256, ES384, PS256, PS384,
-// PS512) with built-in Signer/Verifier implementations. Two gaps
+// PS512) with built-in Signer/Verifier implementations. Three gaps
 // require custom adapters that implement go-cose's Signer/Verifier
 // interfaces:
 //
@@ -18,6 +18,9 @@
 //     go-cose defines these constants but ships no built-in
 //     signer/verifier. The adapter delegates to trust's existing
 //     rsa.PKCS1PrivateKey / rsa.PKCS1PublicKey.
+//   - ML-DSA-44/65/87 (algs -48/-49/-50): go-cose does not implement
+//     ML-DSA. The adapter delegates to trust's crypto/mldsa over the
+//     COSE Sig_structure [FIPS 204], [RFC 9964].
 //
 // COSE_Sign1 construction and serialization (wire-format munging)
 // remain in this file, not in the signature package. No go-cose
@@ -31,24 +34,28 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/bperin/trust/crypto/mldsa"
 	trustrsa "github.com/bperin/trust/crypto/rsa"
 	"github.com/bperin/trust/crypto/secp256k1"
 	"github.com/bperin/trust/signature"
 	"github.com/veraison/go-cose"
 )
 
-// COSE algorithm identifiers (RFC 9053)
+// COSE algorithm identifiers (RFC 9053, RFC 9964)
 const (
-	AlgEdDSA  = -8
-	AlgES256  = -7
-	AlgES384  = -35
-	AlgES256K = -47
-	AlgPS256  = -37
-	AlgPS384  = -38
-	AlgPS512  = -39
-	AlgRS256  = -257
-	AlgRS384  = -258
-	AlgRS512  = -259
+	AlgEdDSA   = -8
+	AlgES256   = -7
+	AlgES384   = -35
+	AlgES256K  = -47
+	AlgMLDSA44 = -48
+	AlgMLDSA65 = -49
+	AlgMLDSA87 = -50
+	AlgPS256   = -37
+	AlgPS384   = -38
+	AlgPS512   = -39
+	AlgRS256   = -257
+	AlgRS384   = -258
+	AlgRS512   = -259
 )
 
 var (
@@ -72,8 +79,8 @@ type CoseVerifyOptions struct {
 // Sig_structure construction, protected header marshaling, and
 // COSE_Sign1 array serialization to github.com/veraison/go-cose.
 // Standard algorithms (EdDSA, ES256, ES384, PS256, PS384, PS512) use
-// go-cose's built-in signers. ES256K and RS256/384/512 use custom
-// Signer adapters that delegate to trust's existing crypto packages.
+// go-cose's built-in signers. ES256K, RS256/384/512, and ML-DSA use
+// custom Signer adapters that delegate to trust's crypto packages.
 //
 // The output is an untagged COSE_Sign1 CBOR array (no CBOR tag 18
 // prefix), matching the prior wire format.
@@ -132,8 +139,8 @@ func CoseSign(payload []byte, key crypto.PrivateKey, opts CoseSignOptions) ([]by
 // both tagged (CBOR tag 18) and untagged COSE_Sign1 messages. The
 // protected header's alg must match the key type; an optional
 // opts.Algorithm pins it a second time. Standard algorithms delegate
-// to go-cose's built-in verifiers; ES256K and RS256/384/512 use
-// custom Verifier adapters.
+// to go-cose's built-in verifiers; ES256K, RS256/384/512, and ML-DSA
+// use custom Verifier adapters.
 func CoseVerify(coseBytes []byte, key crypto.PublicKey, opts CoseVerifyOptions) ([]byte, error) {
 	if len(coseBytes) == 0 {
 		return nil, fmt.Errorf("%w: empty input", ErrCoseMalformed)
@@ -201,8 +208,8 @@ func CoseVerify(coseBytes []byte, key crypto.PublicKey, opts CoseVerifyOptions) 
 
 // newCoseSigner builds a go-cose Signer for the given algorithm and
 // trust private key. Standard algorithms convert the trust key to a
-// stdlib crypto.Signer and delegate to cose.NewSigner. ES256K and
-// RS256/384/512 use custom adapters.
+// stdlib crypto.Signer and delegate to cose.NewSigner. ES256K,
+// RS256/384/512, and ML-DSA use custom adapters.
 func newCoseSigner(alg int64, key crypto.PrivateKey) (cose.Signer, error) {
 	switch alg {
 	case AlgEdDSA, AlgES256, AlgES384, AlgPS256, AlgPS384, AlgPS512:
@@ -230,6 +237,13 @@ func newCoseSigner(alg int64, key crypto.PrivateKey) (cose.Signer, error) {
 		}
 		return &rsPKCS1Signer{alg: cose.Algorithm(alg), key: k}, nil
 
+	case AlgMLDSA44, AlgMLDSA65, AlgMLDSA87:
+		k, ok := key.(*mldsa.PrivateKey)
+		if !ok {
+			return nil, fmt.Errorf("%w: key type %T", ErrUnsupportedAlg, key)
+		}
+		return &mldsaCoseSigner{alg: cose.Algorithm(alg), key: k}, nil
+
 	default:
 		return nil, fmt.Errorf("%w: alg %d", ErrUnsupportedAlg, alg)
 	}
@@ -237,8 +251,8 @@ func newCoseSigner(alg int64, key crypto.PrivateKey) (cose.Signer, error) {
 
 // newCoseVerifier builds a go-cose Verifier for the given algorithm
 // and trust public key. Standard algorithms convert the trust key to
-// a stdlib crypto.PublicKey and delegate to cose.NewVerifier. ES256K
-// and RS256/384/512 use custom adapters.
+// a stdlib crypto.PublicKey and delegate to cose.NewVerifier. ES256K,
+// RS256/384/512, and ML-DSA use custom adapters.
 func newCoseVerifier(alg int64, key crypto.PublicKey) (cose.Verifier, error) {
 	switch alg {
 	case AlgEdDSA, AlgES256, AlgES384, AlgPS256, AlgPS384, AlgPS512:
@@ -261,6 +275,13 @@ func newCoseVerifier(alg int64, key crypto.PublicKey) (cose.Verifier, error) {
 			return nil, fmt.Errorf("%w: key type %T", ErrUnsupportedAlg, key)
 		}
 		return &rsPKCS1Verifier{alg: cose.Algorithm(alg), key: k}, nil
+
+	case AlgMLDSA44, AlgMLDSA65, AlgMLDSA87:
+		k, ok := key.(*mldsa.PublicKey)
+		if !ok {
+			return nil, fmt.Errorf("%w: key type %T", ErrUnsupportedAlg, key)
+		}
+		return &mldsaCoseVerifier{alg: cose.Algorithm(alg), key: k}, nil
 
 	default:
 		return nil, fmt.Errorf("%w: alg %d", ErrUnsupportedAlg, alg)
@@ -351,6 +372,47 @@ func (v *rsPKCS1Verifier) Algorithm() cose.Algorithm {
 // with the bound hash and verifies with PKCS#1 v1.5. Returns
 // cose.ErrVerification on failure.
 func (v *rsPKCS1Verifier) Verify(content, sig []byte) error {
+	if !v.key.Verify(sig, content) {
+		return cose.ErrVerification
+	}
+	return nil
+}
+
+// --- ML-DSA-44/65/87 custom Signer/Verifier ---
+
+// mldsaCoseSigner implements cose.Signer for ML-DSA-44/65/87.
+type mldsaCoseSigner struct {
+	alg cose.Algorithm
+	key *mldsa.PrivateKey
+}
+
+// Algorithm returns the COSE algorithm identifier for the ML-DSA parameter set.
+func (s *mldsaCoseSigner) Algorithm() cose.Algorithm {
+	return s.alg
+}
+
+// Sign signs the COSE Sig_structure directly with ML-DSA [FIPS 204].
+func (s *mldsaCoseSigner) Sign(_ io.Reader, content []byte) ([]byte, error) {
+	sig := s.key.Sign(content)
+	if len(sig) == 0 {
+		return nil, fmt.Errorf("%w: empty ML-DSA signature", ErrCoseInvalidSig)
+	}
+	return sig, nil
+}
+
+// mldsaCoseVerifier implements cose.Verifier for ML-DSA-44/65/87.
+type mldsaCoseVerifier struct {
+	alg cose.Algorithm
+	key *mldsa.PublicKey
+}
+
+// Algorithm returns the COSE algorithm identifier for the ML-DSA parameter set.
+func (v *mldsaCoseVerifier) Algorithm() cose.Algorithm {
+	return v.alg
+}
+
+// Verify checks the ML-DSA signature over the COSE Sig_structure [FIPS 204].
+func (v *mldsaCoseVerifier) Verify(content, sig []byte) error {
 	if !v.key.Verify(sig, content) {
 		return cose.ErrVerification
 	}

@@ -107,7 +107,8 @@ type ecdsaASN1 struct {
 // [github.com/lestrrat-go/jwx/v3/jws]. secp256k1 (ES256K) is isolated
 // behind the existing signature.Sign path because jwx registers
 // secp256k1 only under the jwx_es256k build tag (see the package-level
-// secp256k1 gap documentation in jwk.go).
+// secp256k1 gap documentation in jwk.go). ML-DSA-44/65/87 are isolated
+// behind the same signature.Sign path because jwx has no ML-DSA support.
 func Sign(payload []byte, key crypto.PrivateKey, opts SignOptions) (string, error) {
 	if opts.Algorithm == "" {
 		return "", fmt.Errorf("jws sign: %w", ErrAlgRequired)
@@ -126,7 +127,7 @@ func Sign(payload []byte, key crypto.PrivateKey, opts SignOptions) (string, erro
 	// on a build tag is fragile. The existing signature.Sign path uses
 	// the same decred/dcrd library jwx would use behind the tag.
 	if opts.Algorithm == "ES256K" {
-		return signSecp256k1(payload, key, opts)
+		return signWithSignature(payload, key, opts, signature.AlgorithmES256K)
 	}
 
 	// Validate that the algorithm is one of the asymmetric algorithms
@@ -165,6 +166,12 @@ func Sign(payload []byte, key crypto.PrivateKey, opts SignOptions) (string, erro
 		})
 	}
 
+	// ML-DSA-44/65/87: jwx has no ML-DSA signer, so sign the compact
+	// signing input directly through the trust signature package.
+	if isMLDSAAlg(keyAlg) {
+		return signWithSignature(payload, key, opts, keyAlg)
+	}
+
 	// All other algorithms: delegate to jwx/v3/jws.
 	alg, err := jwa.KeyAlgorithmFrom(opts.Algorithm)
 	if err != nil {
@@ -200,10 +207,8 @@ func Sign(payload []byte, key crypto.PrivateKey, opts SignOptions) (string, erro
 	return normalizeSignedToken(string(token), keyAlg)
 }
 
-// signSecp256k1 signs a JWS using the existing trust signature.Sign path
-// for secp256k1 (ES256K). This is the ISOLATE path — jwx does not
-// register secp256k1 without the jwx_es256k build tag.
-func signSecp256k1(payload []byte, key crypto.PrivateKey, opts SignOptions) (string, error) {
+// signWithSignature builds a compact JWS and signs it through signature.Sign.
+func signWithSignature(payload []byte, key crypto.PrivateKey, opts SignOptions, alg signature.Algorithm) (string, error) {
 	header := make(map[string]any, len(opts.Headers)+1)
 	header["alg"] = opts.Algorithm
 	for name, value := range opts.Headers {
@@ -217,19 +222,26 @@ func signSecp256k1(payload []byte, key crypto.PrivateKey, opts SignOptions) (str
 	encPayload := base64.RawURLEncoding.EncodeToString(payload)
 	signingInput := encHeader + "." + encPayload
 
-	alg, ok := signature.AlgorithmForJOSE(opts.Algorithm)
-	if !ok {
-		return "", fmt.Errorf("jws sign: %w: %q", ErrUnsupportedAlg, opts.Algorithm)
-	}
+	// The trust signature package returns the JWS wire form directly for
+	// both ES256K (fixed-width R || S) and ML-DSA (FIPS 204 signature).
 	sig, err := signature.Sign(alg, key, []byte(signingInput))
 	if err != nil {
 		return "", fmt.Errorf("jws sign: %w", err)
 	}
-	// The trust secp256k1 signer returns fixed-width R || S (64 bytes)
-	// directly, so no DER-to-fixed-width conversion is needed. This
-	// differs from the stdlib ECDSA signers (P-256/P-384) which return
-	// DER-encoded signatures.
+	if len(sig) == 0 {
+		return "", fmt.Errorf("jws sign: %w: empty signature", ErrInvalidSignature)
+	}
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+// isMLDSAAlg reports whether alg is one of the ML-DSA parameter sets.
+func isMLDSAAlg(alg signature.Algorithm) bool {
+	switch alg {
+	case signature.AlgorithmMLDSA44, signature.AlgorithmMLDSA65, signature.AlgorithmMLDSA87:
+		return true
+	default:
+		return false
+	}
 }
 
 // toStdlibPrivateKey converts a trust concrete private key to the stdlib
@@ -479,13 +491,12 @@ func VerifySignature(token string, key crypto.PublicKey, opts VerifyOptions) ([]
 		return nil, fmt.Errorf("jws verify: %w: token alg %q, caller pinned %q", ErrAlgMismatch, parsed.alg, opts.Algorithm)
 	}
 
-	// secp256k1 (ES256K): route to the existing hand-rolled verify path.
-	// The trust secp256k1 verifier consumes fixed-width R || S directly,
-	// which is the JWS compact serialization signature format. No DER
-	// conversion is needed (unlike P-256/P-384 where the stdlib verifier
-	// expects DER).
-	if requiredAlg == signature.AlgorithmES256K {
-		valid, err := signature.Verify(signature.AlgorithmES256K, key, parsed.signature, []byte(parsed.signingInput))
+	// ES256K and ML-DSA are verified through trust's signature package
+	// because jwx has no registered signer for them. Both consume the
+	// JWS signature segment directly (ES256K fixed-width R || S; ML-DSA
+	// FIPS 204 signature), so no DER conversion is needed.
+	if requiredAlg == signature.AlgorithmES256K || isMLDSAAlg(requiredAlg) {
+		valid, err := signature.Verify(requiredAlg, key, parsed.signature, []byte(parsed.signingInput))
 		if err != nil {
 			return nil, fmt.Errorf("jws verify: %w", err)
 		}
