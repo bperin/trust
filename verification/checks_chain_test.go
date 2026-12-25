@@ -22,7 +22,8 @@ func TestCheckAuthorityProof_Pass(t *testing.T) {
 func TestCheckAuthorityProof_BadProof(t *testing.T) {
 	t.Parallel()
 	f := buildFixture(t)
-	f.chain[1].PublicKey = f.rootPub
+	// Mid is signed by the root; present a different key so the proof fails.
+	f.chain[1].PublicKey = f.midPub
 	ctx, err := runSingleCheck(t, f, checkAuthorityProof)
 	if !errors.Is(err, ErrAuthorityInvalid) {
 		t.Errorf("err = %v, want ErrAuthorityInvalid", err)
