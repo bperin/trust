@@ -134,29 +134,26 @@ func TestOperatorWithoutCapabilitiesCannotRead(t *testing.T) {
 }
 
 // TestRoleWithoutCapabilitiesDeniedExceptMe registers a zero-capability role in
-// the startup snapshot, then checks every admin/read endpoint denies it while
+// the live tree, then checks every admin/read endpoint denies it while
 // /api/auth/me (and the bearer-only permissions self-description) still work.
 func TestRoleWithoutCapabilitiesDeniedExceptMe(t *testing.T) {
 	fx := openRBACFixture(t)
 	store := fx.env.store
 
-	created, nocapsToken, server := setupZeroCapabilityRole(t, fx)
-	assertZeroCapabilityDeniedRequests(t, fx, created, nocapsToken, server)
-	assertZeroCapabilitySelfViews(t, created, nocapsToken, server)
+	created, nocapsToken := setupZeroCapabilityRole(t, fx)
+	assertZeroCapabilityDeniedRequests(t, fx, created, nocapsToken, fx.server)
+	assertZeroCapabilitySelfViews(t, created, nocapsToken, fx.server)
 	assertZeroCapabilityStateUnchanged(t, fx, store)
 }
 
-func setupZeroCapabilityRole(t *testing.T, fx *rbacFixture) (AdminUserView, string, *httptest.Server) {
+func setupZeroCapabilityRole(t *testing.T, fx *rbacFixture) (AdminUserView, string) {
 	t.Helper()
 	fx.mustRequest(t, http.MethodPut, "/api/roles/nocaps", fx.adminToken,
 		mustJSON(t, UpsertRoleRequest{Admin: "admin", Capabilities: []string{}}), http.StatusOK)
 	created := decodeUserResponse(t, fx.mustRequest(t, http.MethodPost, "/api/users", fx.adminToken,
 		mustJSON(t, CreateUserRequest{Email: "nocaps@example.test", Password: "nocaps-secret", Role: "nocaps"}), http.StatusCreated))
 	nocapsToken := fx.loginToken(t, created.Email, "nocaps-secret")
-
-	// Rebuild Auth so the new zero-capability role is part of the RoleSet.
-	_, server := attackRestartAuth(t, fx.env)
-	return created, nocapsToken, server
+	return created, nocapsToken
 }
 
 func assertZeroCapabilityDeniedRequests(t *testing.T, fx *rbacFixture, created AdminUserView, nocapsToken string, server *httptest.Server) {

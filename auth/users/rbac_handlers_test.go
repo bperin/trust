@@ -296,11 +296,10 @@ func TestCapabilitiesDoNotGrantManagement(t *testing.T) {
 		mustJSON(t, UpsertRoleRequest{Admin: "admin", Capabilities: []string{"*"}}), http.StatusOK)
 	user := decodeUserResponse(t, fx.mustRequest(t, http.MethodPost, "/api/users", fx.adminToken,
 		mustJSON(t, CreateUserRequest{Email: "allcaps@example.test", Password: "allcaps-secret", Role: "allcaps"}), http.StatusCreated))
-	_, restarted := attackRestartAuth(t, fx.env)
-	token := loginAttackToken(t, restarted.URL, user.Email, "allcaps-secret")
+	token := fx.loginToken(t, user.Email, "allcaps-secret")
 
 	for _, path := range []string{"/api/users", "/api/roles", "/api/series"} {
-		if got := doAuthRequest(t, http.MethodGet, restarted.URL+path, token, "").Status; got != http.StatusOK {
+		if got := fx.request(t, http.MethodGet, path, token, "").Status; got != http.StatusOK {
 			t.Errorf("allcaps GET %s status = %d, want 200 (the wildcard grants reads)", path, got)
 		}
 	}
@@ -320,7 +319,7 @@ func TestCapabilitiesDoNotGrantManagement(t *testing.T) {
 	}
 	for _, tc := range denied {
 		t.Run(tc.name, func(t *testing.T) {
-			res := doAuthRequest(t, tc.method, restarted.URL+tc.path, token, tc.body)
+			res := fx.request(t, tc.method, tc.path, token, tc.body)
 			if got := res.Status; got != http.StatusForbidden {
 				t.Fatalf("%s %s status = %d, want 403: %s", tc.method, tc.path, got, res.Body)
 			}

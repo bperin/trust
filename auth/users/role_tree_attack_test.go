@@ -110,15 +110,14 @@ func TestWildcardAndUnknownCapabilityStringsAccepted(t *testing.T) {
 		t.Errorf("available scopes = %v, want declared %v", perms.Available, beforeCaps)
 	}
 
-	// Assigning the wildcard role does not change the current snapshot: the new
-	// role is unknown to the startup RoleSet, so the caller keeps only zero
-	// capabilities until the process restarts. Full effect is covered in
-	// TestWildcardSelfAssignmentRequiresTreeAuthority.
+	// Assigning the wildcard role takes effect immediately: the caller reads
+	// through its wildcard but still cannot manage the tree. Full effect is
+	// covered in TestWildcardSelfAssignmentRequiresTreeAuthority.
 	wildUser := mustCreateUser(t, fx.env.store, CreateUserParams{
 		Email: "wild-attack@example.test", PasswordHash: mustHashPassword(t, authTestPassword), Role: "wild",
 	})
 	wildToken := fx.loginToken(t, wildUser.Email, authTestPassword)
-	if got := fx.request(t, http.MethodGet, "/api/users", wildToken, "").Status; got != http.StatusForbidden {
-		t.Errorf("new wildcard role before restart on GET /api/users status = %d, want 403", got)
+	if got := fx.request(t, http.MethodGet, "/api/users", wildToken, "").Status; got != http.StatusOK {
+		t.Errorf("new wildcard role on GET /api/users status = %d, want 200", got)
 	}
 }

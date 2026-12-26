@@ -35,7 +35,7 @@ func (h *rbacHandlers) authorizeRoleUpsert(ctx context.Context, actor User, name
 	// The root role keeps its empty admin parent: editing its capabilities is
 	// not a second root. requireManage above already restricted existing roles
 	// to the root holder.
-	if parent == "" && name == h.auth.roles.Root() {
+	if parent == "" && name == h.auth.currentRoles().Root() {
 		return nil
 	}
 	if parent == actor.Role || h.auth.CanManage(actor.Role, parent) {

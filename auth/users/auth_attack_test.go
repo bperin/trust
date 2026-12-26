@@ -254,7 +254,7 @@ func TestBearerTokenForgeryRejected(t *testing.T) {
 
 // TestTokenRoleClaimIsIgnored proves the token carries no authority of its own:
 // even a correctly signed token with extra role/admin claims is authorized only
-// from the current database user and the startup RoleSet.
+// from the current database user and the live role tree.
 func TestTokenRoleClaimIsIgnored(t *testing.T) {
 	fx := openAuthFixture(t)
 	key := attackSignerKey(t, testAuthConfig().Secret)

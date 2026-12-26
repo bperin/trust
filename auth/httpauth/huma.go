@@ -9,15 +9,14 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 )
 
-// NewHumaMiddleware returns a Huma v2 middleware that enforces Bearer token
-// authentication and hierarchical RoleSet capabilities from ctx.Operation().Security.
+// NewHumaMiddleware returns a Huma v2 middleware that enforces Bearer token auth and role capabilities.
 func NewHumaMiddleware[A any](
 	api huma.API,
 	schemeName string,
 	verifier Verifier,
 	resolver Resolver[A],
 	rolesFn func(A) []string,
-	roles *RoleSet,
+	roles RoleAuthority,
 ) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		op := ctx.Operation()
@@ -103,7 +102,7 @@ func schemeAlternatives(security []map[string][]string, schemeName string) [][]s
 	return alts
 }
 
-func satisfiesAnyAlternative(roles *RoleSet, actorRoles []string, alternatives [][]string) bool {
+func satisfiesAnyAlternative(roles RoleAuthority, actorRoles []string, alternatives [][]string) bool {
 	for _, required := range alternatives {
 		if roles.AllowsRoles(actorRoles, required...) {
 			return true

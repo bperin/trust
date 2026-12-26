@@ -166,10 +166,10 @@ Subjects are DIDs / public keys; no PII on chain. Provenance = `Parent` chain �
 - **Fail closed**: unknown role → deny; `WithRequireIdentity` + no resolver → fail;
   oversize/replay → reject; ECDSA low-S canonical; off-curve JWK rejected.
 - **Instant revocation**: every `Verify` re-checks status; token `auth_version` re-checked per request.
+- **Live role tree**: role/capability edits reload the middleware authority immediately; tokens still carry no authority.
 - **One rule, one owner**: the admin-tree rule is `RoleSet.CanManage` in trust; consumers call it.
 
 ## Open gaps (as of this page)
 
-- Role-set is a **startup snapshot** — role/capability edits take effect after restart.
 - `/media/*` is still a raw mux route without `series:read`.
 - No login rate-limit / lockout; audit covers user mutations but not login events.

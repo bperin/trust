@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bperin/trust/auth/httpauth"
@@ -19,12 +21,15 @@ type AuthConfig struct {
 	Audience string
 }
 
-// Auth owns Bearer login, token resolution, and the startup role snapshot.
+// Auth owns Bearer login, token resolution, and the live role tree.
 type Auth struct {
-	store  *Store
-	signer *httpauth.DevSigner
-	roles  *httpauth.RoleSet
+	store    *Store
+	signer   *httpauth.DevSigner
+	roles    atomic.Pointer[httpauth.RoleSet]
+	reloadMu sync.Mutex // serializes ReloadRoles so an older snapshot cannot win
 }
+
+var _ httpauth.RoleAuthority = (*Auth)(nil)
 
 // LoginResult is the result of a successful email/password login.
 type LoginResult struct {
@@ -33,9 +38,7 @@ type LoginResult struct {
 	User      User
 }
 
-// NewAuth builds the Bearer auth layer: a DevSigner from cfg and one RoleSet
-// snapshot loaded from the Postgres role tree. Roles are loaded once at
-// startup, so role changes take effect after the process restarts.
+// NewAuth builds the Bearer auth layer and loads the live role tree from store.
 func NewAuth(ctx context.Context, store *Store, cfg AuthConfig) (*Auth, error) {
 	if store == nil {
 		return nil, errors.New("users: auth requires a store")
@@ -55,15 +58,27 @@ func NewAuth(ctx context.Context, store *Store, cfg AuthConfig) (*Auth, error) {
 	if err != nil {
 		return nil, fmt.Errorf("users: create auth signer: %w", err)
 	}
-	roles, err := store.ListRoles(ctx)
-	if err != nil {
+	auth := &Auth{store: store, signer: signer}
+	if err := auth.ReloadRoles(ctx); err != nil {
 		return nil, err
+	}
+	return auth, nil
+}
+
+// ReloadRoles rebuilds the live role tree from store and swaps it in on success.
+func (a *Auth) ReloadRoles(ctx context.Context) error {
+	a.reloadMu.Lock()
+	defer a.reloadMu.Unlock()
+	roles, err := a.store.ListRoles(ctx)
+	if err != nil {
+		return err
 	}
 	set, err := roleSetFromRoles(roles)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return &Auth{store: store, signer: signer, roles: set}, nil
+	a.roles.Store(set)
+	return nil
 }
 
 func roleSetFromRoles(roles []Role) (*httpauth.RoleSet, error) {
@@ -136,18 +151,24 @@ func rolesFn(user User) []string {
 	return []string{user.Role}
 }
 
-// CanManage reports whether callerRole may manage targetRole under the startup
-// role-admin tree snapshot. The rule is trust's (RoleSet.CanManage); this only
-// binds it to the snapshot.
+// CanManage reports whether callerRole may manage targetRole in the live role tree.
 func (a *Auth) CanManage(callerRole, targetRole string) bool {
-	if a == nil {
-		return false
-	}
-	return a.roles.CanManage(callerRole, targetRole)
+	return a.currentRoles().CanManage(callerRole, targetRole)
 }
 
-// Capabilities returns the sorted capabilities the startup role snapshot grants
-// to role.
+// Capabilities returns the sorted capabilities the live role tree grants to role.
 func (a *Auth) Capabilities(role string) []string {
-	return a.roles.Capabilities(role)
+	return a.currentRoles().Capabilities(role)
+}
+
+// AllowsRoles reports whether the live role tree grants required to any of roleNames.
+func (a *Auth) AllowsRoles(roleNames []string, required ...string) bool {
+	return a.currentRoles().AllowsRoles(roleNames, required...)
+}
+
+func (a *Auth) currentRoles() *httpauth.RoleSet {
+	if a == nil {
+		return nil
+	}
+	return a.roles.Load()
 }

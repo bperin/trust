@@ -25,11 +25,20 @@ type Role struct {
 	Capabilities []string // this role's OWN explicit capabilities (no inheritance)
 }
 
+// RoleAuthority is the role tree that middleware and handlers read on every request.
+type RoleAuthority interface {
+	AllowsRoles(roleNames []string, required ...string) bool
+	Capabilities(roleName string) []string
+	CanManage(callerRole, targetRole string) bool
+}
+
 // RoleSet is a validated strict admin tree of roles with explicit own capabilities.
 type RoleSet struct {
 	roles map[string]Role
 	root  string
 }
+
+var _ RoleAuthority = (*RoleSet)(nil)
 
 // NewRoleSet validates roles and builds a strict admin tree with exactly one root.
 func NewRoleSet(roles []Role) (*RoleSet, error) {
@@ -232,8 +241,8 @@ func (rs *RoleSet) CanManage(callerRole, targetRole string) bool {
 	return admin != "" && rs.IsAncestor(callerRole, admin)
 }
 
-// RequireCapabilities wraps an http.Handler and requires the actor's roles to satisfy required.
-func RequireCapabilities[A any](rolesFn func(A) []string, roles *RoleSet, required []string, opts ...Option) func(http.Handler) http.Handler {
+// RequireCapabilities wraps next and requires the actor's roles to satisfy required.
+func RequireCapabilities[A any](rolesFn func(A) []string, roles RoleAuthority, required []string, opts ...Option) func(http.Handler) http.Handler {
 	cfg := authConfig{onError: defaultErrorHandler}
 	for _, opt := range opts {
 		if opt != nil {
