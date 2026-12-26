@@ -192,5 +192,9 @@ Subjects are DIDs / public keys; no PII on chain. Provenance = `Parent` chain â†
 
 ## Open gaps (as of this page)
 
-- `/media/*` is still a raw mux route without `series:read`.
-- No login rate-limit / lockout; audit covers user mutations but not login events.
+- Closed since the red-team pass: `/media/*` requires a short-lived signed URL (retard); public
+  `/openapi.json`/`/docs` removed; login has a per-email in-memory lockout + `auth.login*` audit;
+  role/capability edits are live; caller authority is reconciled on locked rows in-tx.
+- Remaining: lockout is per-process (not shared across replicas); the embedded
+  `httpauthadmin` role store (`Auth.AdminHandler`) is a store-level admin surface â€” mount it
+  only behind an authorization gate.
