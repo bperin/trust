@@ -34,9 +34,10 @@ type UserView struct {
 
 // LoginResponse is the POST /api/auth/login payload.
 type LoginResponse struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	User      UserView  `json:"user"`
+	Token     string          `json:"token"`
+	ExpiresAt time.Time       `json:"expiresAt"`
+	User      UserView        `json:"user"`
+	Authority *AuthorityChain `json:"authority,omitempty" doc:"Signed org-root to user Authority chain"`
 }
 
 type loginOutput struct {
@@ -75,6 +76,20 @@ type permissionsOutput struct {
 	Body         PermissionsResponse
 }
 
+type authorityInput struct{}
+
+// AuthorityResponse is the POST /api/auth/authority payload: a freshly signed
+// org-root → caller Authority chain bound to the presented token's lifetime.
+type AuthorityResponse struct {
+	Authority AuthorityChain `json:"authority"`
+}
+
+type authorityOutput struct {
+	CacheControl string `header:"Cache-Control"`
+	Pragma       string `header:"Pragma"`
+	Body         AuthorityResponse
+}
+
 type renounceInput struct{}
 
 type renounceOutput struct{}
@@ -110,6 +125,11 @@ func (h *authHandlers) register(api huma.API) {
 		Security: bearerSecurity(),
 	}, h.permissions)
 	huma.Register(api, huma.Operation{
+		OperationID: "getAuthority", Method: http.MethodPost, Path: "/api/auth/authority",
+		Summary: "Get a freshly signed Authority chain for the caller", Tags: []string{"auth"},
+		Security: bearerSecurity(),
+	}, h.authority)
+	huma.Register(api, huma.Operation{
 		OperationID: "renounceRole", Method: http.MethodPost, Path: "/api/auth/renounce",
 		Summary: "Renounce the caller's own account", Tags: []string{"auth"},
 		Security:      bearerSecurity(),
@@ -134,6 +154,7 @@ func (h *authHandlers) login(ctx context.Context, in *loginInput) (*loginOutput,
 			Token:     result.Token,
 			ExpiresAt: result.ExpiresAt,
 			User:      userViewOf(result.User),
+			Authority: result.Authority,
 		},
 	}, nil
 }
@@ -188,6 +209,29 @@ func (h *authHandlers) permissions(ctx context.Context, _ *permissionsInput) (*p
 			Capabilities: nonNilCapabilities(h.auth.Capabilities(user.Role)),
 			Available:    nonNilCapabilities(httpauth.CollectCapabilities(h.api.OpenAPI(), SchemeName)),
 		},
+	}, nil
+}
+
+// authority mints a fresh org-root → caller Authority chain valid for the
+// remainder of the presented token's lifetime.
+func (h *authHandlers) authority(ctx context.Context, _ *authorityInput) (*authorityOutput, error) {
+	user, ok := httpauth.ActorFromContext[User](ctx)
+	if !ok {
+		return nil, huma.Error401Unauthorized("authentication required")
+	}
+	identity, ok := httpauth.IdentityFromContext(ctx)
+	if !ok {
+		return nil, huma.Error401Unauthorized("authentication required")
+	}
+	chain, err := h.auth.issueAuthorityChain(ctx, user, identity.ExpiresAt.UTC())
+	if err != nil {
+		slog.Error("auth: issue authority chain", "error", err)
+		return nil, huma.Error500InternalServerError("could not issue authority")
+	}
+	return &authorityOutput{
+		CacheControl: "no-store",
+		Pragma:       "no-cache",
+		Body:         AuthorityResponse{Authority: *chain},
 	}, nil
 }
 
