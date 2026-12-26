@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/bperin/trust/auth/httpauth"
@@ -28,7 +29,7 @@ type Actor struct {
 	Role string
 }
 
-// nonRootLockWait bounds how long a non-root user mutation waits for the
+// nonRootLockWait bounds how long a non-root guarded mutation waits for the
 // role-tree advisory lock before failing closed with ErrAuthorityUnconfirmed.
 const nonRootLockWait = "1000ms"
 
@@ -119,11 +120,11 @@ func (a *lockedAuthority) authorizeRoleDelete(name string) error {
 	return nil
 }
 
-// lockGuardedUserMutation serializes a guarded user mutation with role-tree
-// changes. The root caller waits for the role-tree advisory lock; every other
-// caller waits at most nonRootLockWait, then fails closed so authority is never
+// lockGuardedRoleTree serializes a guarded mutation with role-tree changes.
+// The root caller waits for the role-tree advisory lock; every other caller
+// waits at most nonRootLockWait, then fails closed so authority is never
 // assumed from a stale snapshot.
-func lockGuardedUserMutation(ctx context.Context, tx pgx.Tx, q *Queries, caller Actor) ([]Role, error) {
+func lockGuardedRoleTree(ctx context.Context, tx pgx.Tx, q *Queries, caller Actor) ([]Role, error) {
 	snapshot, err := q.ListRoles(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("users: read role tree for lock policy: %w", err)
@@ -148,16 +149,57 @@ func lockGuardedUserMutation(ctx context.Context, tx pgx.Tx, q *Queries, caller 
 	return roles, nil
 }
 
-// lockUserMutationRoles locks the role rows for a guarded or system user mutation.
-func lockUserMutationRoles(ctx context.Context, tx pgx.Tx, q *Queries, caller *Actor) ([]Role, error) {
+// lockMutationRoles locks the role rows for a guarded (caller != nil) or
+// trusted system mutation.
+func lockMutationRoles(ctx context.Context, tx pgx.Tx, q *Queries, caller *Actor) ([]Role, error) {
 	if caller == nil {
 		return lockRoleRows(ctx, q)
 	}
-	return lockGuardedUserMutation(ctx, tx, q, *caller)
+	return lockGuardedRoleTree(ctx, tx, q, *caller)
 }
 
-// guardedUserError maps a lock wait timeout inside a guarded mutation to ErrAuthorityUnconfirmed.
-func guardedUserError(caller *Actor, err error) error {
+// lockGuardedActor reconciles the caller snapshot resolved by the middleware
+// with the caller's locked user row after the role tree and role rows are
+// locked. The effective Actor is rebuilt from that row's current role; a
+// deleted or inactive caller has no authority. When targetID names another
+// account both user rows are locked in ID order (or the caller row is reused
+// when caller and target are the same account) and the target row is returned
+// for the mutation's authorization check.
+func lockGuardedActor(ctx context.Context, q *Queries, caller Actor, targetID string) (Actor, User, error) {
+	ids := []string{caller.ID}
+	if targetID != "" && targetID != caller.ID {
+		ids = append(ids, targetID)
+	}
+	slices.Sort(ids)
+	var callerRow, targetRow User
+	for _, id := range ids {
+		row, err := q.GetUserForUpdate(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if id == caller.ID {
+				return Actor{}, User{}, ErrManageDenied
+			}
+			return Actor{}, User{}, ErrUserNotFound
+		}
+		if err != nil {
+			return Actor{}, User{}, fmt.Errorf("users: lock user %q: %w", id, err)
+		}
+		if id == caller.ID {
+			callerRow = row
+			if id == targetID {
+				targetRow = row
+			}
+			continue
+		}
+		targetRow = row
+	}
+	if Status(callerRow.Status) != StatusActive {
+		return Actor{}, User{}, ErrManageDenied
+	}
+	return Actor{ID: callerRow.ID, Role: callerRow.Role}, targetRow, nil
+}
+
+// guardedMutationError maps a lock wait timeout inside a guarded mutation to ErrAuthorityUnconfirmed.
+func guardedMutationError(caller *Actor, err error) error {
 	if err != nil && caller != nil && isLockTimeout(err) {
 		return ErrAuthorityUnconfirmed
 	}

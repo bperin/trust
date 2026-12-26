@@ -13,12 +13,15 @@ import (
 
 // BootstrapAdmin ensures a final (non-bootstrap) root-role admin account exists
 // from spec ("email:password"); it is the provisioning path used by
-// `trustauth init --bootstrap-admin`. It is idempotent: once any root-role user
-// exists it changes nothing, so repeated inits never reset credentials or add a
-// second admin. With no root user it creates the account, or promotes and
-// reactivates an existing account that owns the spec email. The account is a
-// normal root admin (bootstrap=false), so a later BootBootstrapAdmin starts
-// cleanly; only the deployer boot path arms the bootstrap flag.
+// `trustauth init --bootstrap-admin`. It is idempotent: once a final root admin
+// or another active root admin exists it changes nothing, so repeated inits
+// never reset credentials or add a second admin. With no root user it creates
+// the account, or promotes and reactivates an existing account that owns the
+// spec email. It also repairs a database left with only armed bootstrap root
+// admins by a pre-fix deployer init: it creates the requested final root admin
+// and signs the armed bootstrap admins away in the same transaction. The result
+// is a normal root admin (bootstrap=false), so a later BootBootstrapAdmin
+// starts cleanly; only the deployer boot path arms the bootstrap flag.
 func BootstrapAdmin(ctx context.Context, store *Store, spec string) (User, bool, error) {
 	return provisionRootAdmin(ctx, store, spec, false)
 }
@@ -47,16 +50,93 @@ func provisionRootAdmin(ctx context.Context, store *Store, spec string, armed bo
 	if err != nil {
 		return User{}, false, err
 	}
-	for _, user := range users {
-		if user.Role == root {
-			return user, false, nil
+	_, armedState := bootstrapArmed(activeRootAdmins(users, []string{root}))
+	if armed || !armedState {
+		for _, user := range users {
+			if user.Role == root {
+				return user, false, nil
+			}
 		}
 	}
 	hash, err := password.Hash(rawPassword)
 	if err != nil {
 		return User{}, false, fmt.Errorf("users: hash bootstrap password: %w", err)
 	}
+	if !armed {
+		if existing := bootstrapAccountByEmail(users, email); existing != nil {
+			return convertArmedBootstrapRoot(ctx, store, *existing, hash, root)
+		}
+	}
 	return ensureRootAdmin(ctx, store, email, hash, root, armed)
+}
+
+// bootstrapAccountByEmail returns the bootstrap-flagged account holding email,
+// if any. Converting it to the requested final root admin is the only way to
+// repair an armed bootstrap that owns the spec email.
+func bootstrapAccountByEmail(users []User, email string) *User {
+	email = normalizeEmail(email)
+	for i := range users {
+		if users[i].Bootstrap && normalizeEmail(users[i].Email) == email {
+			return &users[i]
+		}
+	}
+	return nil
+}
+
+// convertArmedBootstrapRoot turns an existing armed bootstrap account into the
+// requested final root admin and signs every other armed bootstrap root admin
+// away, in one transaction. The account keeps its identity, so the requested
+// email becomes an active bootstrap=false root admin instead of conflicting
+// with the armed account that must be signed away.
+func convertArmedBootstrapRoot(ctx context.Context, store *Store, existing User, hash, root string) (User, bool, error) {
+	var saved User
+	var changed bool
+	err := pgx.BeginFunc(ctx, store.pool, func(tx pgx.Tx) error {
+		q := store.q.WithTx(tx)
+		roles, err := lockRoleRows(ctx, q)
+		if err != nil {
+			return err
+		}
+		user, err := lockUser(ctx, q, existing.ID)
+		if err != nil {
+			return err
+		}
+		if !user.Bootstrap {
+			saved = user
+			return nil
+		}
+		user, err = q.SetUserBootstrap(ctx, SetUserBootstrapParams{ID: user.ID, Bootstrap: false})
+		if err != nil {
+			return fmt.Errorf("users: clear bootstrap flag for %q: %w", existing.ID, err)
+		}
+		if err := recordEvent(ctx, q, EventBootstrapFinalized, BootstrapActor, user.ID,
+			map[string]any{"from": true, "to": false, "role": root}); err != nil {
+			return err
+		}
+		w := userWriter{q: q, roles: roles, actor: BootstrapActor}
+		if user, err = w.password(ctx, user, hash); err != nil {
+			return err
+		}
+		if user.Role != root {
+			if user, err = w.role(ctx, user, root); err != nil {
+				return err
+			}
+		}
+		if Status(user.Status) != StatusActive {
+			if user, err = w.status(ctx, user, StatusActive); err != nil {
+				return err
+			}
+		}
+		if err := signAwayBootstrapsInTx(ctx, q, rootRoleNames(roles)); err != nil {
+			return err
+		}
+		saved, changed = user, true
+		return nil
+	})
+	if err != nil {
+		return User{}, false, err
+	}
+	return saved, changed, nil
 }
 
 func rootRoleName(ctx context.Context, store *Store) (string, error) {

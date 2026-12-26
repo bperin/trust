@@ -61,58 +61,127 @@ func TestLoginDoesNotEnumerateAccounts(t *testing.T) {
 	}
 }
 
-// TestLoginIsNotAudited records that password authentication writes no
-// user_events row: successful logins, failed logins, and disabled-account
-// attempts for admin and viewer leave the event list at just user.created.
-// CURRENT BEHAVIOUR (finding): there is no login/authentication audit trail.
-// If login auditing is added, this test must be updated to assert the new rows.
-func TestLoginIsNotAudited(t *testing.T) {
+// TestLoginSuccessIsAudited checks that a successful password login appends an
+// auth.login row carrying the normalized email and no credential material.
+func TestLoginSuccessIsAudited(t *testing.T) {
 	fx := openRBACFixture(t)
-	store := fx.env.store
-	beforeAdmin := eventKinds(listEvents(t, store, fx.admin.ID))
-	beforeViewer := eventKinds(listEvents(t, store, fx.viewer.ID))
-
-	// Successful logins (fixture already logged both users in during setup).
-	_ = fx.loginToken(t, fx.admin.Email, authTestPassword)
 	_ = fx.loginToken(t, fx.viewer.Email, authTestPassword)
-	// Failed logins: wrong password and unknown account.
-	for _, attempt := range []LoginRequest{
-		{Email: fx.viewer.Email, Password: "wrong-audit-password"},
-		{Email: "nobody-audit@example.test", Password: authTestPassword},
-	} {
-		res := fx.request(t, http.MethodPost, "/api/auth/login", "", mustJSON(t, attempt))
-		if got := res.Status; got != http.StatusUnauthorized {
-			t.Fatalf("failed login status = %d, want 401", got)
-		}
-	}
 
-	afterAdmin := eventKinds(listEvents(t, store, fx.admin.ID))
-	afterViewer := eventKinds(listEvents(t, store, fx.viewer.ID))
-	if strings.Join(afterAdmin, ",") != strings.Join(beforeAdmin, ",") {
-		t.Errorf("admin events changed after logins: before %v, after %v", beforeAdmin, afterAdmin)
+	events := listEvents(t, fx.env.store, fx.viewer.ID)
+	if len(events) == 0 {
+		t.Fatal("viewer has no user_events rows after login")
 	}
-	if strings.Join(afterViewer, ",") != strings.Join(beforeViewer, ",") {
-		t.Errorf("viewer events changed after logins: before %v, after %v", beforeViewer, afterViewer)
+	last := events[len(events)-1]
+	assertEvent(t, last, EventLoginSucceeded, fx.viewer.ID, `{"email":"viewer@example.test"}`)
+	if strings.Contains(string(last.Detail), authTestPassword) {
+		t.Errorf("login success detail contains the password: %s", last.Detail)
 	}
-	for _, kinds := range [][]string{afterAdmin, afterViewer} {
-		for _, kind := range kinds {
-			if strings.Contains(strings.ToLower(kind), "login") || strings.Contains(strings.ToLower(kind), "auth") {
-				t.Errorf("unexpected login/auth event kind %q", kind)
-			}
-		}
-	}
-	t.Logf("FINDING: user_events after 2 successful + 2 failed logins: admin=%v viewer=%v (no login event)", afterAdmin, afterViewer)
 }
 
-// TestLoginResponseHeaderHygiene records the actual login response headers.
-// CURRENT BEHAVIOUR (findings):
-//   - 200 login body carries a Bearer token but no Cache-Control (no-store),
-//     Pragma, or Expires header, so an intermediary cache could retain it.
-//   - 401 from login carries no WWW-Authenticate challenge (the Bearer
-//     middleware's own 401s do set it; see TestMalformedAuthorizationHeaderRejected).
-//
-// These assertions pin the observed headers so the gap is visible; when the
-// headers are fixed, update this test to require no-store and the challenge.
+// TestLoginFailureAuditReasons checks each failure path appends auth.login_failed with its reason.
+func TestLoginFailureAuditReasons(t *testing.T) {
+	fx := openRBACFixture(t)
+	store := fx.env.store
+	ctx := t.Context()
+	disabled := mustCreateUser(t, store, CreateUserParams{
+		Email: "disabled-audit@example.test", PasswordHash: mustHashPassword(t, "disabled-audit-password"), Role: "viewer",
+	})
+	if _, err := store.UpdateUserStatus(ctx, disabled.ID, StatusDisabled, "test"); err != nil {
+		t.Fatalf("disable audit account: %v", err)
+	}
+	locked := mustCreateUser(t, store, CreateUserParams{
+		Email: "locked-audit@example.test", PasswordHash: mustHashPassword(t, authTestPassword), Role: "viewer",
+	})
+	for i := 0; i < loginMaxFailures; i++ {
+		res := fx.request(t, http.MethodPost, "/api/auth/login", "",
+			mustJSON(t, LoginRequest{Email: locked.Email, Password: "wrong-lockout-password"}))
+		if got := res.Status; got != http.StatusUnauthorized {
+			t.Fatalf("lockout setup failure %d status = %d, want 401: %s", i+1, got, res.Body)
+		}
+	}
+
+	cases := []struct {
+		name       string
+		attempt    LoginRequest
+		userID     string
+		wantStatus int
+		wantActor  string
+		wantDetail string
+	}{
+		{
+			name: "bad_password", attempt: LoginRequest{Email: fx.viewer.Email, Password: "wrong-audit-password"},
+			userID: fx.viewer.ID, wantStatus: http.StatusUnauthorized,
+			wantActor: fx.viewer.ID, wantDetail: `{"reason":"bad_password"}`,
+		},
+		{
+			name: "unknown_email", attempt: LoginRequest{Email: "  Nobody-Audit@Example.Test ", Password: authTestPassword},
+			userID: "nobody-audit@example.test", wantStatus: http.StatusUnauthorized,
+			wantActor: "nobody-audit@example.test", wantDetail: `{"reason":"unknown_email"}`,
+		},
+		{
+			name: "disabled", attempt: LoginRequest{Email: disabled.Email, Password: "disabled-audit-password"},
+			userID: disabled.ID, wantStatus: http.StatusUnauthorized,
+			wantActor: disabled.ID, wantDetail: `{"reason":"disabled"}`,
+		},
+		{
+			name: "locked", attempt: LoginRequest{Email: locked.Email, Password: authTestPassword},
+			userID: locked.ID, wantStatus: http.StatusTooManyRequests,
+			wantActor: locked.ID, wantDetail: `{"reason":"locked"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := fx.request(t, http.MethodPost, "/api/auth/login", "", mustJSON(t, tc.attempt))
+			if got := res.Status; got != tc.wantStatus {
+				t.Fatalf("login status = %d, want %d: %s", got, tc.wantStatus, res.Body)
+			}
+			events := listEvents(t, store, tc.userID)
+			if len(events) == 0 {
+				t.Fatalf("no audit rows for %q", tc.userID)
+			}
+			assertEvent(t, events[len(events)-1], EventLoginFailed, tc.wantActor, tc.wantDetail)
+		})
+	}
+}
+
+// TestLoginAuditDoesNotRecordSecrets checks no user_events detail carries a password, dummy password, or token.
+func TestLoginAuditDoesNotRecordSecrets(t *testing.T) {
+	fx := openRBACFixture(t)
+	const marker = "MARKER-login-secret-9f3a"
+	active := mustCreateUser(t, fx.env.store, CreateUserParams{
+		Email: "marker-active@example.test", PasswordHash: mustHashPassword(t, marker), Role: "viewer",
+	})
+	disabled := mustCreateUser(t, fx.env.store, CreateUserParams{
+		Email: "marker-disabled@example.test", PasswordHash: mustHashPassword(t, marker), Role: "viewer",
+	})
+	if _, err := fx.env.store.UpdateUserStatus(t.Context(), disabled.ID, StatusDisabled, "test"); err != nil {
+		t.Fatalf("disable marker account: %v", err)
+	}
+	attempts := []LoginRequest{
+		{Email: fx.viewer.Email, Password: marker},
+		{Email: "marker-unknown@example.test", Password: marker},
+		{Email: disabled.Email, Password: marker},
+	}
+	for _, attempt := range attempts {
+		res := fx.request(t, http.MethodPost, "/api/auth/login", "", mustJSON(t, attempt))
+		if got := res.Status; got != http.StatusUnauthorized {
+			t.Fatalf("marker login for %q status = %d, want 401: %s", attempt.Email, got, res.Body)
+		}
+	}
+	token := fx.loginToken(t, active.Email, marker)
+	for _, secret := range []string{marker, token, loginDummyPassword} {
+		var leaks int
+		if err := fx.env.pool.QueryRow(t.Context(),
+			`SELECT count(*) FROM user_events WHERE detail::text LIKE '%' || $1 || '%'`, secret).Scan(&leaks); err != nil {
+			t.Fatalf("scan user_events for secret leak: %v", err)
+		}
+		if leaks != 0 {
+			t.Errorf("%d user_events detail rows contain credential material", leaks)
+		}
+	}
+}
+
+// TestLoginResponseHeaderHygiene checks no-store on login responses and the Bearer challenge on 401.
 func TestLoginResponseHeaderHygiene(t *testing.T) {
 	fx := openRBACFixture(t)
 
@@ -133,15 +202,14 @@ func assertLoginSuccessHeaderHygiene(t *testing.T, fx *rbacFixture) {
 	if !strings.Contains(string(success.Body), `"token"`) {
 		t.Fatalf("login success body lacks token: %s", success.Body)
 	}
-	// CURRENT BEHAVIOUR (finding): token-bearing login response is cacheable.
-	if got := success.Header.Get("Cache-Control"); got != "" {
-		t.Errorf("login success Cache-Control = %q, want current behavior of no header (finding)", got)
+	if got := success.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("login success Cache-Control = %q, want no-store", got)
 	}
-	if got := success.Header.Get("Pragma"); got != "" {
-		t.Errorf("login success Pragma = %q, want current behavior of no header", got)
+	if got := success.Header.Get("Pragma"); got != "no-cache" {
+		t.Errorf("login success Pragma = %q, want no-cache", got)
 	}
 	if got := success.Header.Get("Expires"); got != "" {
-		t.Errorf("login success Expires = %q, want current behavior of no header", got)
+		t.Errorf("login success Expires = %q, want none", got)
 	}
 	if got := success.Header.Get("WWW-Authenticate"); got != "" {
 		t.Errorf("login success WWW-Authenticate = %q, want none", got)
@@ -158,12 +226,42 @@ func assertLoginFailureHeaderHygiene(t *testing.T, fx *rbacFixture) {
 	if got := failure.Header.Get("Content-Type"); got != "application/problem+json" {
 		t.Errorf("login failure Content-Type = %q, want application/problem+json", got)
 	}
-	// CURRENT BEHAVIOUR (finding): the 401 has no WWW-Authenticate challenge.
-	if got := failure.Header.Get("WWW-Authenticate"); got != "" {
-		t.Errorf("login failure WWW-Authenticate = %q, want current behavior of no challenge (finding)", got)
+	if got := failure.Header.Get("WWW-Authenticate"); got != "Bearer" {
+		t.Errorf("login failure WWW-Authenticate = %q, want Bearer", got)
 	}
-	if got := failure.Header.Get("Cache-Control"); got != "" {
-		t.Errorf("login failure Cache-Control = %q, want current behavior of no header", got)
+	if got := failure.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("login failure Cache-Control = %q, want no-store", got)
+	}
+	if got := failure.Header.Get("Pragma"); got != "no-cache" {
+		t.Errorf("login failure Pragma = %q, want no-cache", got)
+	}
+}
+
+// TestAuthReadResponseHeaderHygiene checks that the authenticated reads of the
+// caller's own identity and capabilities are not cacheable.
+func TestAuthReadResponseHeaderHygiene(t *testing.T) {
+	fx := openRBACFixture(t)
+	cases := []struct {
+		name  string
+		path  string
+		token string
+	}{
+		{"me", "/api/auth/me", fx.viewerToken},
+		{"permissions", "/api/auth/permissions", fx.viewerToken},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := fx.request(t, http.MethodGet, tc.path, tc.token, "")
+			if got := res.Status; got != http.StatusOK {
+				t.Fatalf("GET %s status = %d, want 200: %s", tc.path, got, res.Body)
+			}
+			if got := res.Header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("GET %s Cache-Control = %q, want no-store", tc.path, got)
+			}
+			if got := res.Header.Get("Pragma"); got != "no-cache" {
+				t.Errorf("GET %s Pragma = %q, want no-cache", tc.path, got)
+			}
+		})
 	}
 }
 

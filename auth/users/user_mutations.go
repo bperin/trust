@@ -43,12 +43,16 @@ func (s *Store) createUser(ctx context.Context, caller *Actor, params CreateUser
 	var created User
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		roles, err := lockUserMutationRoles(ctx, tx, q, caller)
+		roles, err := lockMutationRoles(ctx, tx, q, caller)
 		if err != nil {
 			return err
 		}
 		if caller != nil {
-			authority, err := newLockedAuthority(roles, *caller)
+			actor, _, err := lockGuardedActor(ctx, q, *caller, "")
+			if err != nil {
+				return err
+			}
+			authority, err := newLockedAuthority(roles, actor)
 			if err != nil {
 				return err
 			}
@@ -76,7 +80,7 @@ func (s *Store) createUser(ctx context.Context, caller *Actor, params CreateUser
 		return signAwayAfterRootActivation(ctx, q, roles, created)
 	})
 	if err != nil {
-		return User{}, guardedUserError(caller, err)
+		return User{}, guardedMutationError(caller, err)
 	}
 	return created, nil
 }
@@ -87,26 +91,26 @@ func (s *Store) PatchUserAs(ctx context.Context, caller Actor, id string, patch 
 	var updated User
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		roles, err := lockGuardedUserMutation(ctx, tx, q, caller)
+		roles, err := lockMutationRoles(ctx, tx, q, &caller)
 		if err != nil {
 			return err
 		}
-		user, err := lockUser(ctx, q, id)
+		actor, user, err := lockGuardedActor(ctx, q, caller, id)
 		if err != nil {
 			return err
 		}
-		authority, err := newLockedAuthority(roles, caller)
+		authority, err := newLockedAuthority(roles, actor)
 		if err != nil {
 			return err
 		}
 		if err := authority.authorizeUserPatch(user.Role, patch.Role); err != nil {
 			return err
 		}
-		updated, err = applyUserPatchTx(ctx, q, roles, user, caller.ID, patch)
+		updated, err = applyUserPatchTx(ctx, q, roles, user, actor.ID, patch)
 		return err
 	})
 	if err != nil {
-		return User{}, guardedUserError(&caller, err)
+		return User{}, guardedMutationError(&caller, err)
 	}
 	return updated, nil
 }
@@ -211,20 +215,21 @@ func (s *Store) deleteUser(ctx context.Context, caller *Actor, id, actor string)
 		q := s.q.WithTx(tx)
 		var user User
 		var roles []Role
+		var effective Actor
 		var err error
 		if caller == nil {
 			user, roles, err = lockAdminState(ctx, q, id)
 		} else {
-			roles, err = lockGuardedUserMutation(ctx, tx, q, *caller)
+			roles, err = lockMutationRoles(ctx, tx, q, caller)
 			if err == nil {
-				user, err = lockUser(ctx, q, id)
+				effective, user, err = lockGuardedActor(ctx, q, *caller, id)
 			}
 		}
 		if err != nil {
 			return err
 		}
 		if caller != nil {
-			authority, err := newLockedAuthority(roles, *caller)
+			authority, err := newLockedAuthority(roles, effective)
 			if err != nil {
 				return err
 			}
@@ -244,7 +249,7 @@ func (s *Store) deleteUser(ctx context.Context, caller *Actor, id, actor string)
 		}
 		return recordEvent(ctx, q, EventDeleted, actor, id, map[string]any{"email": user.Email, "role": user.Role})
 	})
-	return guardedUserError(caller, err)
+	return guardedMutationError(caller, err)
 }
 
 // userWriter applies user field changes and their audit events inside a

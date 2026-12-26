@@ -88,9 +88,10 @@ func (s *Store) RenounceRole(ctx context.Context, id string) error {
 	})
 }
 
-// markBootstrapRoot sets the immutable deployer flag on id. The deployer boot
-// path in BootBootstrapAdmin is the only caller; there is no clear path and the admin API never exposes the
-// flag for writing, so a bootstrap account can never be re-armed.
+// markBootstrapRoot sets the deployer flag on id. The deployer boot path in
+// BootBootstrapAdmin is the only caller, and the admin API never exposes the
+// flag for writing. BootstrapAdmin's legacy repair may clear the flag when the
+// requested final root admin owns the armed account; nothing re-arms it.
 func (s *Store) markBootstrapRoot(ctx context.Context, id string) (User, error) {
 	updated, err := s.q.SetUserBootstrap(ctx, SetUserBootstrapParams{ID: id, Bootstrap: true})
 	if errors.Is(err, pgx.ErrNoRows) {
