@@ -12,6 +12,7 @@ Planning-only. Order is oldest-ready first; a plan grants no implementation auth
 
 ## Next (ready)
 
-6. [PLAN-TRUST-006 — Finish the auth layer: key hierarchy, passkeys, ML-DSA wire, X.509 bridge, dashboard docs](PLAN-TRUST-006-finish-auth-layer.md) — **Ready**.
+6. [PLAN-TRUST-006 — Finish the auth layer: key hierarchy, passkeys, ML-DSA wire, X.509 bridge, dashboard docs](PLAN-TRUST-006-finish-auth-layer.md) — **Done** (`9ccc04f`, `89aac5b`, `f306013`, `12a074f`, `db05121`, `b6ba9af`, shipped `v0.8.0`).
+7. [PLAN-TRUST-007 — Authority plane integration: enforce from the leaf, operational hop, on-chain anchor](PLAN-TRUST-007-authority-plane-integration.md) — **Ready** (ADR-0003).
 
-Architecture overview: [`docs/WIKI.md`](../WIKI.md) · decisions: [ADR-0001](../adr/0001-ownership-boundary.md), [ADR-0002](../adr/0002-agent-access-control.md).
+Architecture overview: [HOW_IT_WORKS](../HOW_IT_WORKS.md) · [WIKI](../WIKI.md) · [INTEGRATION](../INTEGRATION.md) · decisions: [ADR-0001](../adr/0001-ownership-boundary.md), [ADR-0002](../adr/0002-agent-access-control.md), [ADR-0003](../adr/0003-session-authority-and-chain-anchor.md).

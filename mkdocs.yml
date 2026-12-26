@@ -30,12 +30,14 @@ markdown_extensions:
 nav:
   - Home: index.md
   - How it works: HOW_IT_WORKS.md
+  - Consumer integration: INTEGRATION.md
   - Security model: WIKI.md
   - Architecture: ARCHITECTURE.md
   - Architecture graph (codebase-memory): architecture-graph.md
   - Decisions:
       - ADR-0001 Ownership boundary: adr/0001-ownership-boundary.md
       - ADR-0002 Agent access control: adr/0002-agent-access-control.md
+      - ADR-0003 Session authority + chain anchor: adr/0003-session-authority-and-chain-anchor.md
   - Plans:
       - Index: plans/INDEX.md
       - PLAN-TRUST-001 Role→Authority compiler: plans/PLAN-TRUST-001-role-authority-compiler.md
@@ -44,3 +46,4 @@ nav:
       - PLAN-TRUST-004 Anti-spoof + identity pentest: plans/PLAN-TRUST-004-antispook-identity-pentest.md
       - PLAN-TRUST-005 Signature prune + ML-DSA: plans/PLAN-TRUST-005-signature-prune-mldsa.md
       - PLAN-TRUST-006 Finish auth layer: plans/PLAN-TRUST-006-finish-auth-layer.md
+      - PLAN-TRUST-007 Authority plane integration: plans/PLAN-TRUST-007-authority-plane-integration.md
