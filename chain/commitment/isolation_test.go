@@ -72,8 +72,8 @@ func TestIsolation_TrustCommitmentNoChain(t *testing.T) {
 	// Walk the repo-root commitment/ directory. The test runs from
 	// chain/commitment/, so resolve the repo root via relative path.
 	dir := filepath.Join("..", "..", "commitment")
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		t.Skipf("repo-root commitment/ directory not found at %s", dir)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("repo-root commitment/ directory not found at %s: %v", dir, err)
 	}
 	assertNoForbiddenImports(t, dir, forbidden)
 }
