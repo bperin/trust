@@ -23,7 +23,7 @@ GO_HYGIENE_ARCH := $(shell uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 GO_HYGIENE_ASSET := go-hygiene_$(GO_HYGIENE_VERSION)_$(GO_HYGIENE_OS)_$(GO_HYGIENE_ARCH).tar.gz
 GO_HYGIENE_URL := https://github.com/bperin/go-hygiene/releases/download/$(GO_HYGIENE_VERSION)/$(GO_HYGIENE_ASSET)
 
-.PHONY: all build test vet fuzz property docs docs-serve check-skills help ensure-hygiene hygiene hygiene-jev
+.PHONY: all build test vet fuzz property diagrams docs docs-serve check-skills help ensure-hygiene hygiene hygiene-jev
 
 all: build
 
@@ -59,7 +59,10 @@ property:
 
 MKDOCS ?= mkdocs
 
-docs:
+diagrams:
+	python3 scripts/arch-diagram.py
+
+docs: diagrams
 	$(MKDOCS) build --strict
 
 docs-serve:
