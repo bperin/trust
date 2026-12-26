@@ -137,15 +137,36 @@ flowchart TB
 - the caller must hold `admin(target)` **or an ancestor of it** — root manages everything;
 - a holder never manages its own non-root role; unknown caller / empty target → false;
 - `POST/PATCH/DELETE /api/users` and `PUT/DELETE /api/roles` gate on it (403 otherwise);
-  reads keep `users:read`.
+  reads keep `users:read`;
+- a **non-root** caller may request only capabilities its own role holds (`*` covers
+  everything, `ns:*` covers `ns:*` and its members); root is unrestricted. This applies to
+  capability edits and to new child roles, so a zero-capability manager can create roles
+  but cannot mint scope it does not hold.
 
 So: `operator` (parent = admin) manages **nobody** — no self-promotion to root. Delegating =
 creating a sub-role whose `admin` is your role (`admin → team-lead → viewer`).
+
+**Transactions:** the handler's `CanManage` check is only a pre-check. Every user and role
+mutation re-checks the caller inside its Store transaction: role-tree advisory lock →
+`SELECT … FOR UPDATE` on the role rows → locked target user row → `CanManage` (and the
+delegated-capability subset for role writes) → write + audit + `auth_version` bump. A
+stale authorization snapshot therefore cannot commit a promotion takeover, and a queued
+re-parent cannot overwrite a newer tree. A non-root user mutation waits at most a short
+bounded time for the role-tree lock and fails closed (403) rather than assume stale
+authority.
+
+**Reload failure fails closed:** a committed role write whose live `ReloadRoles` fails
+leaves the previous snapshot loaded but marks the authority degraded. `AllowsRoles` and
+`Capabilities` deny until a later reload succeeds; a root admin can still repair roles
+through the locked-row path. `CanManage` reports the last loaded snapshot and is never
+authoritative for a write.
 
 **Bootstrap = deployer (OZ `renounceRole`):** the boot admin from `RETARD_BOOTSTRAP_ADMIN` is
 flagged `bootstrap`; the moment another root admin exists it is **signed away** (locked,
 auth_version bumped, audit). Boot fails if the sole bootstrap is still armed; a bootstrap
 account can never be re-activated; `POST /api/auth/renounce` lets a holder renounce its own role.
+`trustauth init --bootstrap-admin` is a separate provisioning path: it creates a **final**
+(`bootstrap=false`) root admin, so a following boot starts cleanly.
 
 ## 7. On-chain anchor (the trakt moat)
 
@@ -166,7 +187,7 @@ Subjects are DIDs / public keys; no PII on chain. Provenance = `Parent` chain �
 - **Fail closed**: unknown role → deny; `WithRequireIdentity` + no resolver → fail;
   oversize/replay → reject; ECDSA low-S canonical; off-curve JWK rejected.
 - **Instant revocation**: every `Verify` re-checks status; token `auth_version` re-checked per request.
-- **Live role tree**: role/capability edits reload the middleware authority immediately; tokens still carry no authority.
+- **Live role tree**: role/capability edits reload the middleware authority immediately; a failed reload denies capability authority until a later reload succeeds; tokens still carry no authority.
 - **One rule, one owner**: the admin-tree rule is `RoleSet.CanManage` in trust; consumers call it.
 
 ## Open gaps (as of this page)

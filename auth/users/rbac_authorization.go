@@ -3,24 +3,187 @@ package users
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
+	"github.com/bperin/trust/auth/httpauth"
 	huma "github.com/danielgtaylor/huma/v2"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// Authorization sentinels returned by actor-aware Store mutations.
+var (
+	// ErrManageDenied reports that the caller has no admin-tree authority over the target role.
+	ErrManageDenied = errors.New("users: caller role cannot manage the target role")
+	// ErrCapabilityEscalation reports a role write requesting capabilities the caller does not hold.
+	ErrCapabilityEscalation = errors.New("users: caller cannot grant capabilities it does not hold")
+	// ErrAuthorityUnconfirmed reports that a non-root caller's authority could not be confirmed before the role-lock wait budget elapsed.
+	ErrAuthorityUnconfirmed = errors.New("users: caller authority could not be confirmed against the current role tree")
+)
+
+// Actor identifies the authenticated caller whose authority a guarded Store mutation re-checks on locked rows.
+type Actor struct {
+	ID   string
+	Role string
+}
+
+// nonRootLockWait bounds how long a non-root user mutation waits for the
+// role-tree advisory lock before failing closed with ErrAuthorityUnconfirmed.
+const nonRootLockWait = "1000ms"
+
+// lockedAuthority evaluates a caller's management and capability authority over
+// the role rows locked by the current mutation.
+type lockedAuthority struct {
+	caller Actor
+	set    *httpauth.RoleSet
+}
+
+// newLockedAuthority builds the authority view from the role rows locked by the current mutation.
+func newLockedAuthority(roles []Role, caller Actor) (*lockedAuthority, error) {
+	set, err := roleSetFromRoles(roles)
+	if err != nil {
+		return nil, fmt.Errorf("users: build locked role tree: %w", err)
+	}
+	return &lockedAuthority{caller: caller, set: set}, nil
+}
+
+func (a *lockedAuthority) isRoot() bool {
+	return a.set.Has(a.caller.Role) && a.caller.Role == a.set.Root()
+}
+
+func (a *lockedAuthority) canManage(target string) bool {
+	return a.set.Has(a.caller.Role) && a.set.CanManage(a.caller.Role, target)
+}
+
+func (a *lockedAuthority) canManageParent(parent string) bool {
+	return a.canManage(parent) || (a.set.Has(a.caller.Role) && parent == a.caller.Role)
+}
+
+func (a *lockedAuthority) covers(requested []string) bool {
+	return a.set.AllowsRoles([]string{a.caller.Role}, normalizeCapabilities(requested)...)
+}
+
+// authorizeUserPatch requires management authority over the locked user's
+// current role and over any role the patch assigns.
+func (a *lockedAuthority) authorizeUserPatch(currentRole string, nextRole *string) error {
+	if !a.canManage(currentRole) {
+		return ErrManageDenied
+	}
+	if nextRole != nil && !a.canManage(strings.TrimSpace(*nextRole)) {
+		return ErrManageDenied
+	}
+	return nil
+}
+
+// authorizeUserCreate requires management authority over the new account's role.
+func (a *lockedAuthority) authorizeUserCreate(role string) error {
+	if !a.canManage(role) {
+		return ErrManageDenied
+	}
+	return nil
+}
+
+// authorizeUserDelete requires management authority over the locked user's role.
+func (a *lockedAuthority) authorizeUserDelete(role string) error {
+	if !a.canManage(role) {
+		return ErrManageDenied
+	}
+	return nil
+}
+
+// authorizeRoleUpsert enforces the tree and delegation rules for a role write on
+// locked rows: an existing role must be managed, the admin parent must be the
+// caller's own role or a role the caller manages, and a non-root caller may
+// request only capabilities its own role already holds.
+func (a *lockedAuthority) authorizeRoleUpsert(name, parent string, capabilities []string) error {
+	if a.set.Has(name) && !a.canManage(name) {
+		return ErrManageDenied
+	}
+	if parent != "" || name != a.set.Root() {
+		if !a.canManageParent(parent) {
+			return ErrManageDenied
+		}
+	}
+	if !a.isRoot() && !a.covers(capabilities) {
+		return ErrCapabilityEscalation
+	}
+	return nil
+}
+
+// authorizeRoleDelete requires management authority over the named role on locked rows.
+func (a *lockedAuthority) authorizeRoleDelete(name string) error {
+	if !a.canManage(name) {
+		return ErrManageDenied
+	}
+	return nil
+}
+
+// lockGuardedUserMutation serializes a guarded user mutation with role-tree
+// changes. The root caller waits for the role-tree advisory lock; every other
+// caller waits at most nonRootLockWait, then fails closed so authority is never
+// assumed from a stale snapshot.
+func lockGuardedUserMutation(ctx context.Context, tx pgx.Tx, q *Queries, caller Actor) ([]Role, error) {
+	snapshot, err := q.ListRoles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("users: read role tree for lock policy: %w", err)
+	}
+	root := soleRootRole(snapshot)
+	bounded := root == "" || caller.Role != root
+	if bounded {
+		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '"+nonRootLockWait+"'"); err != nil {
+			return nil, fmt.Errorf("users: bound role-tree lock wait: %w", err)
+		}
+	}
+	if err := q.LockRoleTree(ctx); err != nil {
+		if bounded && isLockTimeout(err) {
+			return nil, ErrAuthorityUnconfirmed
+		}
+		return nil, fmt.Errorf("users: lock role tree: %w", err)
+	}
+	roles, err := q.LockRoles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("users: lock roles: %w", err)
+	}
+	return roles, nil
+}
+
+// lockUserMutationRoles locks the role rows for a guarded or system user mutation.
+func lockUserMutationRoles(ctx context.Context, tx pgx.Tx, q *Queries, caller *Actor) ([]Role, error) {
+	if caller == nil {
+		return lockRoleRows(ctx, q)
+	}
+	return lockGuardedUserMutation(ctx, tx, q, *caller)
+}
+
+// guardedUserError maps a lock wait timeout inside a guarded mutation to ErrAuthorityUnconfirmed.
+func guardedUserError(caller *Actor, err error) error {
+	if err != nil && caller != nil && isLockTimeout(err) {
+		return ErrAuthorityUnconfirmed
+	}
+	return err
+}
+
+// isLockTimeout reports whether err is PostgreSQL lock_not_available (lock_timeout).
+func isLockTimeout(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55P03"
+}
 
 // requireManage rejects callers that hold no admin-tree authority over
 // targetRole. The 403 carries no WWW-Authenticate challenge: the caller is
 // authenticated, just outside the role tree.
 func (h *rbacHandlers) requireManage(actor User, targetRole string) error {
-	if h.auth.CanManage(actor.Role, targetRole) {
+	if h.auth.canManageForWrite(actor.Role, targetRole) {
 		return nil
 	}
 	return huma.Error403Forbidden("caller role cannot manage the target role")
 }
 
-// authorizeRoleUpsert enforces the tree rules for PUT /api/roles/{name}: an
+// authorizeRoleUpsert is the handler pre-check for PUT /api/roles/{name}: an
 // existing role needs CanManage over it, and the admin parent must be the
-// caller's own role or a role the caller manages. New roles use the same
-// parent condition; root holders pass every check.
+// caller's own role or a role the caller manages. The Store repeats these rules
+// on locked rows, including the delegated-capability subset rule.
 func (h *rbacHandlers) authorizeRoleUpsert(ctx context.Context, actor User, name, parent string) error {
 	_, err := h.auth.store.GetRole(ctx, name)
 	existing := err == nil
@@ -38,7 +201,7 @@ func (h *rbacHandlers) authorizeRoleUpsert(ctx context.Context, actor User, name
 	if parent == "" && name == h.auth.currentRoles().Root() {
 		return nil
 	}
-	if parent == actor.Role || h.auth.CanManage(actor.Role, parent) {
+	if h.auth.canManageParentForWrite(actor.Role, parent) {
 		return nil
 	}
 	return huma.Error403Forbidden("caller role cannot manage the requested admin parent")

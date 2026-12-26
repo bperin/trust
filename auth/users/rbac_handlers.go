@@ -16,7 +16,8 @@ import (
 // CapabilityScope names one users/roles admin API permission declared in Huma
 // Security requirements. T03's Bearer middleware enforces them; only reads
 // carry a scope, while user and role mutations are authorized by the role-admin
-// tree through Auth.CanManage.
+// tree: handlers pre-check the live tree, and every Store mutation re-checks the
+// caller against the role rows locked in its transaction.
 type CapabilityScope string
 
 // Users and roles admin API capability scopes.
@@ -27,7 +28,8 @@ const ScopeUsersRead CapabilityScope = "users:read"
 // GET /api/users answers {"users": [...]}, and POST/GET/PATCH on /api/users
 // answer {"user": {...}}. DELETE returns 204 No Content. Successful role writes
 // reload the live role tree before returning; a reload failure leaves the write
-// committed, so the API logs it and answers 500.
+// committed, logs, answers 500, and degrades capability authority (fail closed)
+// until a later reload succeeds.
 
 // RoleView is the public role shape returned by the roles admin endpoints.
 type RoleView struct {
@@ -85,8 +87,8 @@ type CreateUserRequest struct {
 }
 
 // UpdateUserRequest is the PATCH /api/users/{id} request body. Omitted fields
-// stay unchanged; each field is an independent Store transaction, so a
-// multi-field patch is not atomic.
+// stay unchanged; all supplied fields are applied in one transaction and one
+// authorization re-check on the locked user row.
 type UpdateUserRequest struct {
 	DisplayName *string `json:"displayName,omitempty" doc:"New display name"`
 	Role        *string `json:"role,omitempty" doc:"New role name"`
@@ -174,6 +176,9 @@ var rbacErrorStatus = []struct {
 	{ErrEmptyRoleName, http.StatusBadRequest, "role name must not be empty"},
 	{ErrInvalidEmail, http.StatusBadRequest, "email must not be empty"},
 	{ErrInvalidStatus, http.StatusBadRequest, "status must not be empty"},
+	{ErrManageDenied, http.StatusForbidden, "caller role cannot manage the target role"},
+	{ErrCapabilityEscalation, http.StatusForbidden, "caller cannot grant capabilities it does not hold"},
+	{ErrAuthorityUnconfirmed, http.StatusForbidden, "caller authority could not be confirmed against the current role tree"},
 	{password.ErrInvalidPassword, http.StatusBadRequest, "password must be at most 72 bytes"},
 }
 
@@ -275,7 +280,7 @@ func (h *rbacHandlers) upsertRole(ctx context.Context, in *upsertRoleInput) (*up
 	if err := h.authorizeRoleUpsert(ctx, actor, name, parent); err != nil {
 		return nil, err
 	}
-	saved, err := h.auth.store.UpsertRole(ctx, Role{
+	saved, err := h.auth.store.UpsertRoleAs(ctx, actorOf(actor), Role{
 		Name: name, Admin: parent, Capabilities: in.Body.Capabilities,
 	})
 	if err != nil {
@@ -299,7 +304,7 @@ func (h *rbacHandlers) deleteRole(ctx context.Context, in *deleteRoleInput) (*de
 	if err := h.requireManage(actor, name); err != nil {
 		return nil, err
 	}
-	if err := h.auth.store.DeleteRole(ctx, name); err != nil {
+	if err := h.auth.store.DeleteRoleAs(ctx, actorOf(actor), name); err != nil {
 		return nil, rbacError(err)
 	}
 	if err := h.reloadRoles(ctx); err != nil {
@@ -309,6 +314,8 @@ func (h *rbacHandlers) deleteRole(ctx context.Context, in *deleteRoleInput) (*de
 }
 
 // reloadRoles activates a committed role write and surfaces a reload failure.
+// Auth.ReloadRoles marks the authority degraded on failure, so capability
+// checks fail closed until a later reload succeeds.
 func (h *rbacHandlers) reloadRoles(ctx context.Context) error {
 	if err := h.auth.ReloadRoles(ctx); err != nil {
 		slog.Error("users: role change committed but live reload failed", "error", err)
@@ -352,7 +359,7 @@ func (h *rbacHandlers) createUser(ctx context.Context, in *createUserInput) (*cr
 	if err != nil {
 		return nil, rbacError(err)
 	}
-	created, err := h.auth.store.CreateUser(ctx, CreateUserParams{
+	created, err := h.auth.store.CreateUserAs(ctx, actorOf(actor), CreateUserParams{
 		Email: email, DisplayName: in.Body.DisplayName, PasswordHash: hash, Role: role, Actor: actor.ID,
 	})
 	if err != nil {
@@ -397,16 +404,26 @@ func (h *rbacHandlers) applyUserPatch(ctx context.Context, id string, patch Upda
 			return User{}, err
 		}
 	}
-	if user, err = h.patchDisplayName(ctx, user, patch.DisplayName, actor.ID); err != nil {
-		return User{}, err
+	updated, err := h.auth.store.PatchUserAs(ctx, actorOf(actor), id, userPatchOf(patch))
+	if err != nil {
+		return User{}, rbacError(err)
 	}
-	if user, err = h.patchRole(ctx, user, patch.Role, actor.ID); err != nil {
-		return User{}, err
+	return updated, nil
+}
+
+// actorOf turns an authenticated user into the Store's authorization actor.
+func actorOf(user User) Actor {
+	return Actor{ID: user.ID, Role: user.Role}
+}
+
+// userPatchOf converts a validated request into the Store's atomic patch shape.
+func userPatchOf(patch UpdateUserRequest) UserPatch {
+	out := UserPatch{DisplayName: patch.DisplayName, Role: patch.Role, Password: patch.Password}
+	if patch.Status != nil {
+		status := Status(strings.TrimSpace(*patch.Status))
+		out.Status = &status
 	}
-	if user, err = h.patchStatus(ctx, user, patch.Status, actor.ID); err != nil {
-		return User{}, err
-	}
-	return h.patchPassword(ctx, user, patch.Password, actor.ID)
+	return out
 }
 
 func validateUserPatch(patch UpdateUserRequest) error {
@@ -427,54 +444,6 @@ func validAccountStatus(raw string) bool {
 	return status == StatusActive || status == StatusDisabled
 }
 
-func (h *rbacHandlers) patchDisplayName(ctx context.Context, user User, value *string, actor string) (User, error) {
-	if value == nil {
-		return user, nil
-	}
-	updated, err := h.auth.store.UpdateUserDisplayName(ctx, user.ID, *value, actor)
-	if err != nil {
-		return User{}, rbacError(err)
-	}
-	return updated, nil
-}
-
-func (h *rbacHandlers) patchRole(ctx context.Context, user User, value *string, actor string) (User, error) {
-	if value == nil {
-		return user, nil
-	}
-	updated, err := h.auth.store.UpdateUserRole(ctx, user.ID, strings.TrimSpace(*value), actor)
-	if err != nil {
-		return User{}, rbacError(err)
-	}
-	return updated, nil
-}
-
-func (h *rbacHandlers) patchStatus(ctx context.Context, user User, value *string, actor string) (User, error) {
-	if value == nil {
-		return user, nil
-	}
-	updated, err := h.auth.store.UpdateUserStatus(ctx, user.ID, Status(strings.TrimSpace(*value)), actor)
-	if err != nil {
-		return User{}, rbacError(err)
-	}
-	return updated, nil
-}
-
-func (h *rbacHandlers) patchPassword(ctx context.Context, user User, value *string, actor string) (User, error) {
-	if value == nil {
-		return user, nil
-	}
-	hash, err := password.Hash(*value)
-	if err != nil {
-		return User{}, rbacError(err)
-	}
-	updated, err := h.auth.store.UpdateUserPassword(ctx, user.ID, hash, actor)
-	if err != nil {
-		return User{}, rbacError(err)
-	}
-	return updated, nil
-}
-
 func (h *rbacHandlers) deleteUser(ctx context.Context, in *deleteUserInput) (*deleteUserOutput, error) {
 	actor, err := rbacActor(ctx)
 	if err != nil {
@@ -487,7 +456,7 @@ func (h *rbacHandlers) deleteUser(ctx context.Context, in *deleteUserInput) (*de
 	if err := h.requireManage(actor, user.Role); err != nil {
 		return nil, err
 	}
-	if err := h.auth.store.DeleteUser(ctx, strings.TrimSpace(in.ID), actor.ID); err != nil {
+	if err := h.auth.store.DeleteUserAs(ctx, actorOf(actor), strings.TrimSpace(in.ID)); err != nil {
 		return nil, rbacError(err)
 	}
 	return &deleteUserOutput{}, nil

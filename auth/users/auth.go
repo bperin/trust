@@ -26,7 +26,8 @@ type Auth struct {
 	store    *Store
 	signer   *httpauth.DevSigner
 	roles    atomic.Pointer[httpauth.RoleSet]
-	reloadMu sync.Mutex // serializes ReloadRoles so an older snapshot cannot win
+	degraded atomic.Bool // a failed reload denies capability authority until a reload succeeds
+	reloadMu sync.Mutex  // serializes ReloadRoles so an older snapshot cannot win
 }
 
 var _ httpauth.RoleAuthority = (*Auth)(nil)
@@ -66,18 +67,25 @@ func NewAuth(ctx context.Context, store *Store, cfg AuthConfig) (*Auth, error) {
 }
 
 // ReloadRoles rebuilds the live role tree from store and swaps it in on success.
+// A failed reload leaves the previous snapshot loaded but marks the authority
+// degraded: AllowsRoles and Capabilities deny capability-gated access until a
+// later ReloadRoles succeeds. Management mutations do not trust this cache;
+// they re-check the caller against locked role rows inside their transaction.
 func (a *Auth) ReloadRoles(ctx context.Context) error {
 	a.reloadMu.Lock()
 	defer a.reloadMu.Unlock()
 	roles, err := a.store.ListRoles(ctx)
 	if err != nil {
+		a.degraded.Store(true)
 		return err
 	}
 	set, err := roleSetFromRoles(roles)
 	if err != nil {
+		a.degraded.Store(true)
 		return err
 	}
 	a.roles.Store(set)
+	a.degraded.Store(false)
 	return nil
 }
 
@@ -151,18 +159,57 @@ func rolesFn(user User) []string {
 	return []string{user.Role}
 }
 
-// CanManage reports whether callerRole may manage targetRole in the live role tree.
+// CanManage reports whether callerRole may manage targetRole in the last loaded
+// role tree. Guarded Store mutations never rely on this cached answer: they
+// re-check the caller against the role rows locked in their transaction.
 func (a *Auth) CanManage(callerRole, targetRole string) bool {
 	return a.currentRoles().CanManage(callerRole, targetRole)
 }
 
-// Capabilities returns the sorted capabilities the live role tree grants to role.
+// canManageForWrite is the handler pre-check for a mutation. While a failed
+// reload leaves the authority degraded, only the last known root caller may
+// proceed to the store's locked-row re-check so a root admin can repair the tree.
+func (a *Auth) canManageForWrite(callerRole, targetRole string) bool {
+	if a == nil {
+		return false
+	}
+	if a.degraded.Load() && callerRole != a.currentRoles().Root() {
+		return false
+	}
+	return a.CanManage(callerRole, targetRole)
+}
+
+// canManageParentForWrite is the handler pre-check for a role's admin parent.
+func (a *Auth) canManageParentForWrite(callerRole, parent string) bool {
+	if a == nil {
+		return false
+	}
+	if a.degraded.Load() && callerRole != a.currentRoles().Root() {
+		return false
+	}
+	return parent == callerRole || a.CanManage(callerRole, parent)
+}
+
+// Capabilities returns the sorted capabilities the live role tree grants to
+// role. It returns nil while the authority is degraded after a failed reload.
 func (a *Auth) Capabilities(role string) []string {
+	if a == nil || a.degraded.Load() {
+		return nil
+	}
 	return a.currentRoles().Capabilities(role)
 }
 
-// AllowsRoles reports whether the live role tree grants required to any of roleNames.
+// AllowsRoles reports whether the live role tree grants required to any of
+// roleNames. Required capabilities are denied while the authority is degraded
+// after a failed reload; a bearer-only check (no required capabilities) still
+// passes so an authenticated root can repair the role tree.
 func (a *Auth) AllowsRoles(roleNames []string, required ...string) bool {
+	if len(required) == 0 {
+		return true
+	}
+	if a == nil || a.degraded.Load() {
+		return false
+	}
 	return a.currentRoles().AllowsRoles(roleNames, required...)
 }
 

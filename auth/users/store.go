@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -67,181 +66,6 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (User, error) 
 	return user, nil
 }
 
-// CreateUser validates the role, inserts an active account, and audits user.created.
-func (s *Store) CreateUser(ctx context.Context, params CreateUserParams) (User, error) {
-	email := normalizeEmail(params.Email)
-	if email == "" {
-		return User{}, ErrInvalidEmail
-	}
-	id, err := resolveUserID(params.ID)
-	if err != nil {
-		return User{}, err
-	}
-	role := strings.TrimSpace(params.Role)
-	var created User
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		if err := q.LockRoleTree(ctx); err != nil {
-			return fmt.Errorf("users: lock role tree: %w", err)
-		}
-		roles, err := q.LockRoles(ctx)
-		if err != nil {
-			return fmt.Errorf("users: lock roles: %w", err)
-		}
-		if !hasRole(roles, role) {
-			return ErrRoleNotFound
-		}
-		created, err = q.InsertUser(ctx, InsertUserParams{
-			ID:           id,
-			Email:        email,
-			DisplayName:  params.DisplayName,
-			PasswordHash: params.PasswordHash,
-			Role:         role,
-			Bootstrap:    params.Bootstrap,
-		})
-		if err != nil {
-			return userWriteError("create user", err)
-		}
-		if err := recordEvent(ctx, q, EventCreated, params.Actor, id, map[string]any{"email": email, "role": role}); err != nil {
-			return err
-		}
-		return signAwayAfterRootActivation(ctx, q, roles, created)
-	})
-	if err != nil {
-		return User{}, err
-	}
-	return created, nil
-}
-
-// UpdateUserPassword stores a new password hash, bumps auth_version, and audits user.password_changed.
-func (s *Store) UpdateUserPassword(ctx context.Context, id, passwordHash, actor string) (User, error) {
-	var updated User
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		if _, err := lockUser(ctx, q, id); err != nil {
-			return err
-		}
-		var err error
-		updated, err = q.UpdateUserPassword(ctx, UpdateUserPasswordParams{ID: id, PasswordHash: passwordHash})
-		if err != nil {
-			return userWriteError("update user password", err)
-		}
-		return recordEvent(ctx, q, EventPasswordChanged, actor, id, map[string]any{"authVersion": updated.AuthVersion})
-	})
-	if err != nil {
-		return User{}, err
-	}
-	return updated, nil
-}
-
-// UpdateUserRole changes the role, bumps auth_version, and audits user.role_changed.
-func (s *Store) UpdateUserRole(ctx context.Context, id, role, actor string) (User, error) {
-	role = strings.TrimSpace(role)
-	var updated User
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		user, roles, err := lockAdminState(ctx, q, id)
-		if err != nil {
-			return err
-		}
-		if !hasRole(roles, role) {
-			return ErrRoleNotFound
-		}
-		if err := guardLastAdmin(ctx, q, user, roles, role, Status(user.Status)); err != nil {
-			return err
-		}
-		updated, err = q.UpdateUserRole(ctx, UpdateUserRoleParams{ID: id, Role: role})
-		if err != nil {
-			return userWriteError("update user role", err)
-		}
-		if err := recordEvent(ctx, q, EventRoleChanged, actor, id, map[string]any{"from": user.Role, "to": role}); err != nil {
-			return err
-		}
-		return signAwayAfterRootActivation(ctx, q, roles, updated)
-	})
-	if err != nil {
-		return User{}, err
-	}
-	return updated, nil
-}
-
-// UpdateUserStatus changes the status, bumps auth_version, and audits user.status_changed.
-func (s *Store) UpdateUserStatus(ctx context.Context, id string, status Status, actor string) (User, error) {
-	status = Status(strings.TrimSpace(string(status)))
-	if status == "" {
-		return User{}, ErrInvalidStatus
-	}
-	var updated User
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		user, roles, err := lockAdminState(ctx, q, id)
-		if err != nil {
-			return err
-		}
-		if user.Bootstrap && status == StatusActive {
-			return ErrBootstrapReactivation
-		}
-		if err := guardLastAdmin(ctx, q, user, roles, user.Role, status); err != nil {
-			return err
-		}
-		updated, err = q.UpdateUserStatus(ctx, UpdateUserStatusParams{ID: id, Status: string(status)})
-		if err != nil {
-			return userWriteError("update user status", err)
-		}
-		if err := recordEvent(ctx, q, EventStatusChanged, actor, id, map[string]any{"from": user.Status, "to": string(status)}); err != nil {
-			return err
-		}
-		return signAwayAfterRootActivation(ctx, q, roles, updated)
-	})
-	if err != nil {
-		return User{}, err
-	}
-	return updated, nil
-}
-
-// UpdateUserDisplayName changes the display name without bumping auth_version and audits the change.
-func (s *Store) UpdateUserDisplayName(ctx context.Context, id, displayName, actor string) (User, error) {
-	var updated User
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		user, err := lockUser(ctx, q, id)
-		if err != nil {
-			return err
-		}
-		updated, err = q.UpdateUserDisplayName(ctx, UpdateUserDisplayNameParams{ID: id, DisplayName: displayName})
-		if err != nil {
-			return userWriteError("update user display name", err)
-		}
-		return recordEvent(ctx, q, EventDisplayNameChanged, actor, id, map[string]any{"from": user.DisplayName, "to": displayName})
-	})
-	if err != nil {
-		return User{}, err
-	}
-	return updated, nil
-}
-
-// DeleteUser removes the account after the last-active-admin guard and audits user.deleted.
-func (s *Store) DeleteUser(ctx context.Context, id, actor string) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := s.q.WithTx(tx)
-		user, roles, err := lockAdminState(ctx, q, id)
-		if err != nil {
-			return err
-		}
-		if err := guardLastAdmin(ctx, q, user, roles, "", ""); err != nil {
-			return err
-		}
-		rows, err := q.DeleteUser(ctx, id)
-		if err != nil {
-			return fmt.Errorf("users: delete user %q: %w", id, err)
-		}
-		if rows == 0 {
-			return ErrUserNotFound
-		}
-		return recordEvent(ctx, q, EventDeleted, actor, id, map[string]any{"email": user.Email, "role": user.Role})
-	})
-}
-
 // RenounceRole locks the caller's own account (OpenZeppelin renounceRole):
 // status becomes disabled, auth_version bumps, and user.role_renounced is
 // audited. The last active root admin cannot renounce (ErrLastAdmin).
@@ -264,8 +88,8 @@ func (s *Store) RenounceRole(ctx context.Context, id string) error {
 	})
 }
 
-// markBootstrapRoot sets the immutable deployer flag on id. BootstrapAdmin is
-// the only caller; there is no clear path and the admin API never exposes the
+// markBootstrapRoot sets the immutable deployer flag on id. The deployer boot
+// path in BootBootstrapAdmin is the only caller; there is no clear path and the admin API never exposes the
 // flag for writing, so a bootstrap account can never be re-armed.
 func (s *Store) markBootstrapRoot(ctx context.Context, id string) (User, error) {
 	updated, err := s.q.SetUserBootstrap(ctx, SetUserBootstrapParams{ID: id, Bootstrap: true})
@@ -303,14 +127,23 @@ func lockUser(ctx context.Context, q *Queries, id string) (User, error) {
 	return user, nil
 }
 
-// lockAdminState serializes role-tree and admin transitions before reading the target user.
-func lockAdminState(ctx context.Context, q *Queries, id string) (User, []Role, error) {
+// lockRoleRows takes the role-tree advisory lock and then locks every role row.
+func lockRoleRows(ctx context.Context, q *Queries) ([]Role, error) {
 	if err := q.LockRoleTree(ctx); err != nil {
-		return User{}, nil, fmt.Errorf("users: lock role tree: %w", err)
+		return nil, fmt.Errorf("users: lock role tree: %w", err)
 	}
 	roles, err := q.LockRoles(ctx)
 	if err != nil {
-		return User{}, nil, fmt.Errorf("users: lock roles: %w", err)
+		return nil, fmt.Errorf("users: lock roles: %w", err)
+	}
+	return roles, nil
+}
+
+// lockAdminState serializes role-tree and admin transitions before reading the target user.
+func lockAdminState(ctx context.Context, q *Queries, id string) (User, []Role, error) {
+	roles, err := lockRoleRows(ctx, q)
+	if err != nil {
+		return User{}, nil, err
 	}
 	user, err := lockUser(ctx, q, id)
 	if err != nil {

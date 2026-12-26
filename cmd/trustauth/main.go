@@ -49,7 +49,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "usage: trustauth <command> [flags]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "commands:")
-	fmt.Fprintln(w, "  init       apply the embedded auth schema and optionally bootstrap a root admin")
+	fmt.Fprintln(w, "  init       apply the embedded auth schema and optionally provision a final root admin")
 	fmt.Fprintln(w, "  version    print the trustauth version")
 	fmt.Fprintln(w, "  help       show this help")
 	fmt.Fprintln(w)
@@ -64,7 +64,7 @@ func runInit(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	dsn := fs.String("dsn", "", "PostgreSQL connection string (required)")
-	bootstrap := fs.String("bootstrap-admin", "", "root admin spec as email:password (optional)")
+	bootstrap := fs.String("bootstrap-admin", "", "final root admin spec as email:password (optional; not the RETARD_BOOTSTRAP_ADMIN deployer)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -115,13 +115,13 @@ func initDatabase(ctx context.Context, dsn, bootstrap string, out io.Writer) err
 	}
 	user, changed, err := users.BootstrapAdmin(ctx, users.NewStore(pool), spec)
 	if err != nil {
-		return fmt.Errorf("bootstrap admin: %w", err)
+		return fmt.Errorf("root admin: %w", err)
 	}
 	if changed {
-		fmt.Fprintf(out, "bootstrap admin: created or promoted %s (role %s)\n", user.Email, user.Role)
+		fmt.Fprintf(out, "root admin: created or promoted %s (role %s)\n", user.Email, user.Role)
 		return nil
 	}
-	fmt.Fprintf(out, "bootstrap admin: unchanged; root admin already exists (%s, role %s)\n", user.Email, user.Role)
+	fmt.Fprintf(out, "root admin: unchanged; root admin already exists (%s, role %s)\n", user.Email, user.Role)
 	return nil
 }
 
