@@ -5,6 +5,7 @@ Trust is a single Go module. Protocol consumers depend inward on the cryptograph
 ```mermaid
 flowchart TD
     Entry[cmd/attestation] --> Proof[Evidence, authority, and proof]
+    Entry2[cmd/trustauth] --> Consumers
     Consumers[auth, chain, kms] --> Proof
     Consumers --> Crypto[Cryptographic primitives and identity]
     Proof --> Crypto
@@ -57,6 +58,7 @@ The post-quantum APIs operate on explicitly selected raw keys, messages, and cip
 | `auth/claims` | Signs and verifies JWT claims and enforces claim policies. |
 | `auth/httpauth` | Extracts Bearer tokens, signs/verifies local EdDSA dev JWTs, and wraps HTTP methods with role policy middleware. |
 | `auth/httpauthadmin` | Serves the embeddable roles × capabilities admin UI over a consumer-supplied Store. |
+| `auth/users` | Owns the session plane: Postgres schema + sqlc store, login/lockout/audit, DevSigner JWT, RoleSet admin tree, root→leaf Authority chain, Huma auth/roles/users ops, bootstrap sign-away + renounce. |
 | `auth/oauth` | Handles authorization-code token exchange, PKCE, and token issuance. |
 | `auth/password` | Hashes and verifies passwords. |
 | `auth/session` | Manages session lifecycle and cookies. |
@@ -78,5 +80,6 @@ The post-quantum APIs operate on explicitly selected raw keys, messages, and cip
 | Package | Owner |
 | --- | --- |
 | `cmd/attestation` | Exposes the attestation command-line entrypoint. |
+| `cmd/trustauth` | `trustauth init --dsn …` lays out / migrates the auth schema and can provision the first root admin. |
 | `e2e` | Exercises the cross-package trust lifecycle. |
 | Module root, `auth`, and `chain` | Enforce dependency boundaries through isolation tests. |

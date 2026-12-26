@@ -53,19 +53,30 @@ Centralised databases can't be trusted; anchor the *state* on-chain, keep the *r
 - Revocation → publish a new root excluding the revoked authority (in-transaction).
 - Provenance: `Authority.Parent` chain → root human → the anchored root.
 
-## 7. The trust dashboard (`auth/httpauthadmin`)
+## 7. The admin surface
 
-Stateless, embeddable: `Store` interface (consumer supplies persistence: `ListRoles`/`UpsertRole`/`DeleteRole`) +
-`NewAdminHandler(store, catalog) http.Handler` serving an embedded UI (`//go:embed`) — roles table + capability matrix
-+ hierarchy editor. The consumer mounts it behind its own admin auth (`httpauth.NewHumaMiddleware`); trust owns no DB.
+The admin UI is the consumer's own page (retard's `/admin` → **Users & Roles**), fed by
+`GET /api/roles` + `GET /api/auth/permissions` (`available` = the consumer's live Huma scopes):
+a Role × Capability matrix, role editor (admin parent + capability checkboxes), user CRUD.
+Role edits reload the live role tree immediately.
 
-## 8. Consumer wiring (retard / trakt)
+`auth/httpauthadmin` (embedded `Store` + `NewAdminHandler` + UI) still exists as a standalone
+store-level role API, but it carries no bearer/`CanManage` gate — do not mount it unauthenticated.
+`Auth.AdminHandler()` is the same surface; neither is mounted by `Auth.Mount`.
 
-1. `require github.com/bperin/trust@v0.7.0` (no local `replace`).
-2. Define the app's `RoleSet` (≈5–10 static roles, admin tree) + `CapabilityCatalog`.
-3. Enforce per-operation: `httpauth.NewHumaMiddleware(api, "bearer", verifier, resolver, rolesFn, roles)` — reads `huma.Operation.Security` scopes.
-4. `httpauth.DevSigner` / KMS signer → signed authorities; store grants in the consumer's DB; mount `httpauthadmin`.
-5. For agent delegation: `delegation.Derive`, then `verification.Engine.Verify`.
+## 8. Consumer wiring (retard / trakt) — summary
+
+Full guide: [INTEGRATION.md](INTEGRATION.md).
+
+1. `require github.com/bperin/trust@v0.8.8`.
+2. `trustauth init --dsn "$DSN" [--bootstrap-admin email:password]` (or `users.Migrate(ctx, pool)` at startup).
+3. `users.NewStore(pool)` → `users.BootBootstrapAdmin(...)` → `users.NewAuth(ctx, store, users.AuthConfig{Secret, TTL, Issuer, Audience, AuthoritySecret})`.
+4. `auth.Mount(api)` on the consumer's Huma API (before registering your ops) — installs
+   `httpauth.NewHumaMiddleware` (Bearer → verify → resolve/auth_version → RoleSet capabilities) and
+   registers `/api/auth/*`, `/api/roles`, `/api/users`. Declare your scopes in Huma `Security`.
+5. Login returns `{token, expiresAt, user, authority:{root, leaf}}`; `VerifyAuthority` checks the
+   signed root→leaf chain (ADR-0003). Management is the role admin tree (`RoleSet.CanManage`),
+   not a capability; `users:write` does not exist.
 
 ## 9. Architecture graph (codebase-memory)
 
@@ -83,6 +94,6 @@ architecture map: `codebase-memory-mcp daemon start --open --port=9749` → `?pr
 
 ## Where to look
 
-- Decisions: [`docs/adr/0001-ownership-boundary.md`](adr/0001-ownership-boundary.md), [`docs/adr/0002-agent-access-control.md`](adr/0002-agent-access-control.md).
+- Decisions: [ADR-0001](adr/0001-ownership-boundary.md) · [ADR-0002](adr/0002-agent-access-control.md) · [ADR-0003 session authority + chain anchor](adr/0003-session-authority-and-chain-anchor.md).
 - Plans: [`docs/plans/INDEX.md`](plans/INDEX.md).
 - Package map: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) · algorithms: [`ALGORITHMS.md`](https://github.com/bperin/trust/blob/main/ALGORITHMS.md).

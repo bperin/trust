@@ -39,16 +39,19 @@ flowchart TB
   subgraph C["4 · anchor — chain/*, merkle, commitment"]
     ch["Merkle root → on-chain commitment; revocation = new root"]
   end
-  subgraph H["5 · consumers — auth/httpauth, auth/httpauthadmin"]
-    ht["session Bearer JWT (DevSigner) · RoleSet admin tree · NewHumaMiddleware"]
+  subgraph H["5 · session plane — auth/users, auth/httpauth, cmd/trustauth"]
+    ht["schema+store (pgx/sqlc) · DevSigner JWT · RoleSet admin tree · CanManage · root→leaf authority · NewHumaMiddleware"]
   end
   P --> I --> A --> C
   A --> H
   H -. "consumers: retard / trakt" .-> A
 ```
 
-Trust is **mechanism only** (ADR-0001): no DB, no policy, no vocabulary. Consumers own the
-product words (roles, users, what a "capability" means), the storage, and the anchor policy.
+> **ADR-0001 amended by ADR-0003:** trust also ships the session plane — `auth/users`
+> (Postgres schema + store + Huma middleware + auth/roles/users ops) and the `trustauth` binary —
+> so the admin-tree rule and its enforcement have one owner. Consumers still own the product
+> vocabulary: what a capability *means*, which scopes exist (declared in their Huma `Security`),
+> the UI, and the anchor policy.
 
 ## 3. The authority chain (delegation)
 
@@ -122,6 +125,32 @@ sequenceDiagram
   OpenAPI; `httpauth.NewHumaMiddleware` enforces them before a handler runs.
 - `users:write` is **not** a capability. Management is the role tree (next section).
 
+## 5b. The session authority chain (root → user leaf)
+
+The session is not just "a role string in a JWT". Login (and `POST /api/auth/authority`) mints a
+signed `AuthorityChain{Root, Leaf}` — the `authority.Authority` model from section 3, used for real:
+
+```mermaid
+flowchart LR
+  R["org root — AuthoritySecret (HKDF → Ed25519)<br/>subject org:root · caps = union of role caps + trust:delegate · 10y · MaxDepth 3"]
+  -->|delegation.DeriveSigned| L["user leaf<br/>subject = user.ID · caps = role caps · validity now→token expiry · MaxDepth 0"]
+```
+
+- **Root**: `authority.SignAuthority(root, rootSigner, "org-root")`.
+- **Leaf**: `delegation.DeriveSigned(root, spec, rootSigner, "org-root")` → `Parent` = hash(root).
+- **`Auth.VerifyAuthority(ctx, chain, subject, now)`**: `authority.Validate` both; proof of both
+  against `Auth.AuthorityRootPublicKey()`; `leaf.Parent == hash(root)`; `delegation.VerifySubset`;
+  subject bind; active status; validity windows; `NotAfter ≤ now + TTL`; active user; **leaf
+  capabilities ⊆ the subject's live role capabilities**; fails closed while the role authority is
+  degraded.
+- Root is rebuilt on `ReloadRoles` under the paired atomic snapshot, so a leaf always matches the
+  root that covers its snapshot.
+
+**Status:** issued on login + verified; the middleware's capability decision still reads the
+`RoleSet` (the swap to the verified leaf is next). **Root of trust:** today `AuthoritySecret`
+(server secret) → next: org root held by a human/HSM, **root → operational key (server) → leaf**,
+with the root public key from chain. See [ADR-0003](adr/0003-session-authority-and-chain-anchor.md).
+
 ## 6. The role tree (OpenZeppelin AccessManager semantics)
 
 ```mermaid
@@ -170,6 +199,13 @@ account can never be re-activated; `POST /api/auth/renounce` lets a holder renou
 
 ## 7. On-chain anchor (the trakt moat)
 
+**DB = mutable registry (write model), not the trust root.** Roles, users, auth_version, events,
+transactional invariants and the human workflow live in Postgres. What the DB cannot give — a root
+the server cannot change, tamper-evidence, third-party verifiability — comes from the anchor and
+the human-held root. On-chain roles from the get-go would buy those at the cost of an RPC per
+check, gas per edit, public role metadata, no per-user keys (password login) and no resettable
+dev/CI state. So: **DB registry + signed leaf credential + on-chain anchor** (hybrid).
+
 ```mermaid
 flowchart LR
   off["off-chain: authorities + proofs<br/>(rotatable algorithms, no PII)"] --> root["Merkle root of the live authority set"]
@@ -198,3 +234,7 @@ Subjects are DIDs / public keys; no PII on chain. Provenance = `Parent` chain �
 - Remaining: lockout is per-process (not shared across replicas); the embedded
   `httpauthadmin` role store (`Auth.AdminHandler`) is a store-level admin surface — mount it
   only behind an authorization gate.
+- Authority chain: issued + verified (v0.8.8). Still to do (ADR-0003): enforce capability from
+  the verified leaf; add the operational hop (root → operational → leaf) so the org root can be
+  HSM/on-chain; anchor the role-set Merkle root via `commitment`/`chain/commitment`; multi-instance
+  reload propagation.
