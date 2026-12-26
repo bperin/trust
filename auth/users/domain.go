@@ -132,6 +132,15 @@ func rootRoleNames(roles []Role) []string {
 	return roots
 }
 
+// soleRootRole returns the single root role name, or "" when there are none or several.
+func soleRootRole(roles []Role) string {
+	roots := rootRoleNames(roles)
+	if len(roots) != 1 {
+		return ""
+	}
+	return roots[0]
+}
+
 func replaceRole(existing []Role, role Role) []Role {
 	candidate := make([]Role, 0, len(existing)+1)
 	replaced := false

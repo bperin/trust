@@ -254,9 +254,10 @@ func TestNewAuthAppliesDefaults(t *testing.T) {
 	}
 }
 
-// TestReloadRolesFailureKeepsPreviousTree checks that a failed store read or
-// role-tree rebuild leaves the previously loaded tree active.
-func TestReloadRolesFailureKeepsPreviousTree(t *testing.T) {
+// TestReloadRolesFailureDegradesAuthority checks that a failed store read or
+// role-tree rebuild fails closed: capability authority denies until a later
+// reload succeeds, then the rebuilt tree is live again.
+func TestReloadRolesFailureDegradesAuthority(t *testing.T) {
 	env := openTestEnv(t)
 	auth, err := NewAuth(t.Context(), env.store, testAuthConfig())
 	if err != nil {
@@ -273,9 +274,7 @@ func TestReloadRolesFailureKeepsPreviousTree(t *testing.T) {
 	if err := auth.ReloadRoles(canceled); err == nil {
 		t.Fatal("ReloadRoles with canceled context = nil, want error")
 	}
-	if got := auth.Capabilities("viewer"); !slices.Equal(got, want) {
-		t.Errorf("Capabilities(viewer) after failed list = %v, want %v", got, want)
-	}
+	assertAuthorityDegraded(t, auth)
 
 	if _, err := env.pool.Exec(t.Context(), `INSERT INTO roles (name, admin) VALUES ('orphan', 'ghost')`); err != nil {
 		t.Fatalf("insert orphan role: %v", err)
@@ -283,7 +282,31 @@ func TestReloadRolesFailureKeepsPreviousTree(t *testing.T) {
 	if err := auth.ReloadRoles(t.Context()); !errors.Is(err, httpauth.ErrUnknownRoleAdmin) {
 		t.Errorf("ReloadRoles with broken tree error = %v, want %v", err, httpauth.ErrUnknownRoleAdmin)
 	}
+	assertAuthorityDegraded(t, auth)
+
+	if _, err := env.pool.Exec(t.Context(), `DELETE FROM roles WHERE name = 'orphan'`); err != nil {
+		t.Fatalf("delete orphan role: %v", err)
+	}
+	if err := auth.ReloadRoles(t.Context()); err != nil {
+		t.Fatalf("ReloadRoles after repair: %v", err)
+	}
 	if got := auth.Capabilities("viewer"); !slices.Equal(got, want) {
-		t.Errorf("Capabilities(viewer) after failed rebuild = %v, want %v", got, want)
+		t.Errorf("Capabilities(viewer) after repaired reload = %v, want %v", got, want)
+	}
+	if !auth.AllowsRoles([]string{"viewer"}, "series:read") {
+		t.Error("AllowsRoles(viewer, series:read) after repaired reload = false, want true")
+	}
+}
+
+func assertAuthorityDegraded(t *testing.T, auth *Auth) {
+	t.Helper()
+	if got := auth.Capabilities("viewer"); len(got) != 0 {
+		t.Errorf("Capabilities(viewer) while degraded = %v, want none", got)
+	}
+	if auth.AllowsRoles([]string{"viewer"}, "series:read") {
+		t.Error("AllowsRoles(viewer, series:read) while degraded = true, want false")
+	}
+	if auth.CanManage("admin", "viewer") != true {
+		t.Error("CanManage(admin, viewer) while degraded = false, want the last loaded snapshot")
 	}
 }

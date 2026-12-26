@@ -11,13 +11,25 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// BootstrapAdmin ensures a root-role admin account exists from spec
-// ("email:password"). It is idempotent: once any root-role user exists it
-// changes nothing, so restarts never reset credentials, add a second admin, or
-// re-arm the deployer account. With no root user, it creates the account, or
-// promotes and reactivates an existing non-root account that already owns the
-// bootstrap email. The created or promoted account is marked bootstrap=true.
+// BootstrapAdmin ensures a final (non-bootstrap) root-role admin account exists
+// from spec ("email:password"); it is the provisioning path used by
+// `trustauth init --bootstrap-admin`. It is idempotent: once any root-role user
+// exists it changes nothing, so repeated inits never reset credentials or add a
+// second admin. With no root user it creates the account, or promotes and
+// reactivates an existing account that owns the spec email. The account is a
+// normal root admin (bootstrap=false), so a later BootBootstrapAdmin starts
+// cleanly; only the deployer boot path arms the bootstrap flag.
 func BootstrapAdmin(ctx context.Context, store *Store, spec string) (User, bool, error) {
+	return provisionRootAdmin(ctx, store, spec, false)
+}
+
+// bootstrapDeployer is the deployer path: it provisions the root admin as an
+// armed bootstrap account when no root user exists.
+func bootstrapDeployer(ctx context.Context, store *Store, spec string) (User, bool, error) {
+	return provisionRootAdmin(ctx, store, spec, true)
+}
+
+func provisionRootAdmin(ctx context.Context, store *Store, spec string, armed bool) (User, bool, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return User{}, false, nil
@@ -44,7 +56,7 @@ func BootstrapAdmin(ctx context.Context, store *Store, spec string) (User, bool,
 	if err != nil {
 		return User{}, false, fmt.Errorf("users: hash bootstrap password: %w", err)
 	}
-	return ensureBootstrapAdmin(ctx, store, email, hash, root)
+	return ensureRootAdmin(ctx, store, email, hash, root, armed)
 }
 
 func rootRoleName(ctx context.Context, store *Store) (string, error) {
@@ -52,23 +64,23 @@ func rootRoleName(ctx context.Context, store *Store) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	roots := rootRoleNames(roles)
-	if len(roots) != 1 {
-		return "", fmt.Errorf("users: bootstrap admin needs exactly one root role, got %d", len(roots))
+	root := soleRootRole(roles)
+	if root == "" {
+		return "", fmt.Errorf("users: bootstrap admin needs exactly one root role, got %d", len(rootRoleNames(roles)))
 	}
-	return roots[0], nil
+	return root, nil
 }
 
-func ensureBootstrapAdmin(ctx context.Context, store *Store, email, hash, root string) (User, bool, error) {
+func ensureRootAdmin(ctx context.Context, store *Store, email, hash, root string, armed bool) (User, bool, error) {
 	existing, err := store.GetUserByEmail(ctx, email)
 	if err == nil {
-		return promoteBootstrapAdmin(ctx, store, existing, hash, root)
+		return promoteRootAdmin(ctx, store, existing, hash, root, armed)
 	}
 	if !errors.Is(err, ErrUserNotFound) {
 		return User{}, false, err
 	}
 	created, err := store.CreateUser(ctx, CreateUserParams{
-		Email: email, PasswordHash: hash, Role: root, Bootstrap: true, Actor: BootstrapActor,
+		Email: email, PasswordHash: hash, Role: root, Bootstrap: armed, Actor: BootstrapActor,
 	})
 	if err != nil {
 		return User{}, false, err
@@ -76,7 +88,7 @@ func ensureBootstrapAdmin(ctx context.Context, store *Store, email, hash, root s
 	return created, true, nil
 }
 
-func promoteBootstrapAdmin(ctx context.Context, store *Store, existing User, hash, root string) (User, bool, error) {
+func promoteRootAdmin(ctx context.Context, store *Store, existing User, hash, root string, armed bool) (User, bool, error) {
 	// The bootstrap flag is immutable and never re-armed: an account already
 	// marked bootstrap is left untouched.
 	if existing.Bootstrap {
@@ -95,11 +107,13 @@ func promoteBootstrapAdmin(ctx context.Context, store *Store, existing User, has
 			return User{}, false, err
 		}
 	}
-	// Mark the flag only after the account is active: while it is being
-	// promoted the bootstrap guard must not reject its own activation.
-	updated, err = store.markBootstrapRoot(ctx, existing.ID)
-	if err != nil {
-		return User{}, false, err
+	if armed {
+		// Mark the flag only after the account is active: while it is being
+		// promoted the bootstrap guard must not reject its own activation.
+		updated, err = store.markBootstrapRoot(ctx, existing.ID)
+		if err != nil {
+			return User{}, false, err
+		}
 	}
 	return updated, true, nil
 }
@@ -119,7 +133,7 @@ type BootstrapBoot struct {
 // refuse startup while an armed bootstrap admin is the only active root admin.
 // The boot that creates the bootstrap admin is allowed to leave it armed.
 func BootBootstrapAdmin(ctx context.Context, store *Store, spec string) (BootstrapBoot, error) {
-	_, created, err := BootstrapAdmin(ctx, store, spec)
+	_, created, err := bootstrapDeployer(ctx, store, spec)
 	if err != nil {
 		return BootstrapBoot{}, err
 	}
@@ -154,12 +168,9 @@ func SignAwayBootstrapAdmin(ctx context.Context, store *Store) (User, bool, erro
 	var disabledCount int
 	err := pgx.BeginFunc(ctx, store.pool, func(tx pgx.Tx) error {
 		q := store.q.WithTx(tx)
-		if err := q.LockRoleTree(ctx); err != nil {
-			return fmt.Errorf("users: lock role tree: %w", err)
-		}
-		roles, err := q.LockRoles(ctx)
+		roles, err := lockRoleRows(ctx, q)
 		if err != nil {
-			return fmt.Errorf("users: lock roles: %w", err)
+			return err
 		}
 		users, err := q.ListUsers(ctx)
 		if err != nil {

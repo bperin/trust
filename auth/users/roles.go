@@ -30,8 +30,19 @@ func (s *Store) GetRole(ctx context.Context, name string) (Role, error) {
 	return role, nil
 }
 
-// UpsertRole validates the admin tree, then inserts or updates the role.
+// UpsertRole validates the admin tree and saves the role without caller
+// authorization (trusted internal path).
 func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
+	return s.upsertRole(ctx, nil, role)
+}
+
+// UpsertRoleAs saves the role after re-checking the caller's tree authority and
+// delegated capability subset on the locked role rows of the same transaction.
+func (s *Store) UpsertRoleAs(ctx context.Context, caller Actor, role Role) (Role, error) {
+	return s.upsertRole(ctx, &caller, role)
+}
+
+func (s *Store) upsertRole(ctx context.Context, caller *Actor, role Role) (Role, error) {
 	name := strings.TrimSpace(role.Name)
 	admin := strings.TrimSpace(role.Admin)
 	if name == "" {
@@ -41,12 +52,18 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	var saved Role
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.LockRoleTree(ctx); err != nil {
-			return fmt.Errorf("users: lock role tree: %w", err)
-		}
-		existing, err := q.LockRoles(ctx)
+		existing, err := lockRoleRows(ctx, q)
 		if err != nil {
-			return fmt.Errorf("users: lock roles: %w", err)
+			return err
+		}
+		if caller != nil {
+			authority, err := newLockedAuthority(existing, *caller)
+			if err != nil {
+				return err
+			}
+			if err := authority.authorizeRoleUpsert(name, admin, capabilities); err != nil {
+				return err
+			}
 		}
 		candidate := replaceRole(existing, Role{Name: name, Admin: admin, Capabilities: capabilities})
 		if err := validateRoleTree(candidate); err != nil {
@@ -64,17 +81,34 @@ func (s *Store) UpsertRole(ctx context.Context, role Role) (Role, error) {
 	return saved, nil
 }
 
-// DeleteRole removes a leaf role that no user holds.
+// DeleteRole removes a leaf role that no user holds without caller
+// authorization (trusted internal path).
 func (s *Store) DeleteRole(ctx context.Context, name string) error {
+	return s.deleteRole(ctx, nil, name)
+}
+
+// DeleteRoleAs removes a leaf role after re-checking the caller's tree
+// authority over it on the locked role rows of the same transaction.
+func (s *Store) DeleteRoleAs(ctx context.Context, caller Actor, name string) error {
+	return s.deleteRole(ctx, &caller, name)
+}
+
+func (s *Store) deleteRole(ctx context.Context, caller *Actor, name string) error {
 	name = strings.TrimSpace(name)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.LockRoleTree(ctx); err != nil {
-			return fmt.Errorf("users: lock role tree: %w", err)
-		}
-		roles, err := q.LockRoles(ctx)
+		roles, err := lockRoleRows(ctx, q)
 		if err != nil {
-			return fmt.Errorf("users: lock roles: %w", err)
+			return err
+		}
+		if caller != nil {
+			authority, err := newLockedAuthority(roles, *caller)
+			if err != nil {
+				return err
+			}
+			if err := authority.authorizeRoleDelete(name); err != nil {
+				return err
+			}
 		}
 		if !hasRole(roles, name) {
 			return ErrRoleNotFound
