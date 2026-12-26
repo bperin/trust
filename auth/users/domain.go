@@ -32,8 +32,15 @@ const (
 	// EventBootstrapSignedAway records the deployer account being locked once
 	// another active root admin exists (the OpenZeppelin sign-away).
 	EventBootstrapSignedAway EventKind = "user.bootstrap_signed_away"
+	// EventBootstrapFinalized records an armed bootstrap account converted in
+	// place into the requested final (bootstrap=false) root admin by trustauth init.
+	EventBootstrapFinalized EventKind = "user.bootstrap_finalized"
 	// EventRenounced records a caller locking its own account via renounce.
 	EventRenounced EventKind = "user.role_renounced"
+	// EventLoginSucceeded records a password login that minted a Bearer token; detail is {"email": ...}.
+	EventLoginSucceeded EventKind = "auth.login"
+	// EventLoginFailed records a rejected login with {"reason": ...} and no credential material.
+	EventLoginFailed EventKind = "auth.login_failed"
 )
 
 // Domain sentinel errors returned by Store.
@@ -53,6 +60,8 @@ var (
 	// ErrInvalidCredentials hides which login factor failed so callers cannot
 	// probe for registered emails or disabled accounts.
 	ErrInvalidCredentials = errors.New("users: invalid email or password")
+	// ErrTooManyAttempts reports a temporarily locked email after repeated login failures.
+	ErrTooManyAttempts = errors.New("users: too many login attempts")
 	// ErrInvalidBootstrapAdmin reports a malformed bootstrap admin spec.
 	ErrInvalidBootstrapAdmin = errors.New("users: bootstrap admin must be email:password")
 	// ErrBootstrapReactivation rejects re-activating the immutable bootstrap admin.

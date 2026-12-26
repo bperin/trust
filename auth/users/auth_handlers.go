@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/bperin/trust/auth/httpauth"
@@ -39,7 +40,9 @@ type LoginResponse struct {
 }
 
 type loginOutput struct {
-	Body LoginResponse
+	CacheControl string `header:"Cache-Control"`
+	Pragma       string `header:"Pragma"`
+	Body         LoginResponse
 }
 
 type meInput struct{}
@@ -50,7 +53,9 @@ type MeResponse struct {
 }
 
 type meOutput struct {
-	Body MeResponse
+	CacheControl string `header:"Cache-Control"`
+	Pragma       string `header:"Pragma"`
+	Body         MeResponse
 }
 
 type permissionsInput struct{}
@@ -65,7 +70,9 @@ type PermissionsResponse struct {
 }
 
 type permissionsOutput struct {
-	Body PermissionsResponse
+	CacheControl string `header:"Cache-Control"`
+	Pragma       string `header:"Pragma"`
+	Body         PermissionsResponse
 }
 
 type renounceInput struct{}
@@ -117,18 +124,43 @@ func bearerSecurity() []map[string][]string {
 
 func (h *authHandlers) login(ctx context.Context, in *loginInput) (*loginOutput, error) {
 	result, err := h.auth.Login(ctx, in.Body.Email, in.Body.Password)
-	if errors.Is(err, ErrInvalidCredentials) {
-		return nil, huma.Error401Unauthorized("invalid email or password")
-	}
 	if err != nil {
-		slog.Error("auth: login failed", "error", err)
-		return nil, huma.Error500InternalServerError("could not sign in")
+		return nil, loginError(err)
 	}
-	return &loginOutput{Body: LoginResponse{
-		Token:     result.Token,
-		ExpiresAt: result.ExpiresAt,
-		User:      userViewOf(result.User),
-	}}, nil
+	return &loginOutput{
+		CacheControl: "no-store",
+		Pragma:       "no-cache",
+		Body: LoginResponse{
+			Token:     result.Token,
+			ExpiresAt: result.ExpiresAt,
+			User:      userViewOf(result.User),
+		},
+	}, nil
+}
+
+// loginError maps Auth.Login errors to 429 with Retry-After, 401 with a Bearer challenge, or 500.
+func loginError(err error) error {
+	headers := http.Header{"Cache-Control": {"no-store"}, "Pragma": {"no-cache"}}
+	var locked *LoginLockedError
+	if errors.As(err, &locked) {
+		headers.Set("Retry-After", strconv.Itoa(retryAfterSeconds(locked.RetryAfter)))
+		return huma.ErrorWithHeaders(huma.Error429TooManyRequests("too many login attempts, try again later"), headers)
+	}
+	if errors.Is(err, ErrInvalidCredentials) {
+		headers.Set("WWW-Authenticate", "Bearer")
+		return huma.ErrorWithHeaders(huma.Error401Unauthorized("invalid email or password"), headers)
+	}
+	slog.Error("auth: login failed", "error", err)
+	return huma.Error500InternalServerError("could not sign in")
+}
+
+// retryAfterSeconds rounds up to whole positive seconds for Retry-After.
+func retryAfterSeconds(retryAfter time.Duration) int {
+	seconds := int((retryAfter + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		return 1
+	}
+	return seconds
 }
 
 func (h *authHandlers) me(ctx context.Context, _ *meInput) (*meOutput, error) {
@@ -136,7 +168,11 @@ func (h *authHandlers) me(ctx context.Context, _ *meInput) (*meOutput, error) {
 	if !ok {
 		return nil, huma.Error401Unauthorized("authentication required")
 	}
-	return &meOutput{Body: MeResponse{User: userViewOf(user)}}, nil
+	return &meOutput{
+		CacheControl: "no-store",
+		Pragma:       "no-cache",
+		Body:         MeResponse{User: userViewOf(user)},
+	}, nil
 }
 
 func (h *authHandlers) permissions(ctx context.Context, _ *permissionsInput) (*permissionsOutput, error) {
@@ -144,11 +180,15 @@ func (h *authHandlers) permissions(ctx context.Context, _ *permissionsInput) (*p
 	if !ok {
 		return nil, huma.Error401Unauthorized("authentication required")
 	}
-	return &permissionsOutput{Body: PermissionsResponse{
-		Role:         user.Role,
-		Capabilities: nonNilCapabilities(h.auth.Capabilities(user.Role)),
-		Available:    nonNilCapabilities(httpauth.CollectCapabilities(h.api.OpenAPI(), SchemeName)),
-	}}, nil
+	return &permissionsOutput{
+		CacheControl: "no-store",
+		Pragma:       "no-cache",
+		Body: PermissionsResponse{
+			Role:         user.Role,
+			Capabilities: nonNilCapabilities(h.auth.Capabilities(user.Role)),
+			Available:    nonNilCapabilities(httpauth.CollectCapabilities(h.api.OpenAPI(), SchemeName)),
+		},
+	}, nil
 }
 
 // renounce locks the caller's own account (OpenZeppelin renounceRole). There is

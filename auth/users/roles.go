@@ -52,12 +52,16 @@ func (s *Store) upsertRole(ctx context.Context, caller *Actor, role Role) (Role,
 	var saved Role
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		existing, err := lockRoleRows(ctx, q)
+		existing, err := lockMutationRoles(ctx, tx, q, caller)
 		if err != nil {
 			return err
 		}
 		if caller != nil {
-			authority, err := newLockedAuthority(existing, *caller)
+			actor, _, err := lockGuardedActor(ctx, q, *caller, "")
+			if err != nil {
+				return err
+			}
+			authority, err := newLockedAuthority(existing, actor)
 			if err != nil {
 				return err
 			}
@@ -76,7 +80,7 @@ func (s *Store) upsertRole(ctx context.Context, caller *Actor, role Role) (Role,
 		return nil
 	})
 	if err != nil {
-		return Role{}, err
+		return Role{}, guardedMutationError(caller, err)
 	}
 	return saved, nil
 }
@@ -95,14 +99,18 @@ func (s *Store) DeleteRoleAs(ctx context.Context, caller Actor, name string) err
 
 func (s *Store) deleteRole(ctx context.Context, caller *Actor, name string) error {
 	name = strings.TrimSpace(name)
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
-		roles, err := lockRoleRows(ctx, q)
+		roles, err := lockMutationRoles(ctx, tx, q, caller)
 		if err != nil {
 			return err
 		}
 		if caller != nil {
-			authority, err := newLockedAuthority(roles, *caller)
+			actor, _, err := lockGuardedActor(ctx, q, *caller, "")
+			if err != nil {
+				return err
+			}
+			authority, err := newLockedAuthority(roles, actor)
 			if err != nil {
 				return err
 			}
@@ -129,6 +137,7 @@ func (s *Store) deleteRole(ctx context.Context, caller *Actor, name string) erro
 		}
 		return nil
 	})
+	return guardedMutationError(caller, err)
 }
 
 func roleInUse(ctx context.Context, q *Queries, name string) (bool, error) {

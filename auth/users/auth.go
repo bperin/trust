@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,13 +22,152 @@ type AuthConfig struct {
 	Audience string
 }
 
+// Login limiter policy: five failures lock an email for five minutes; idle
+// counters expire after 15 minutes and the attempt map is capped at 10k keys.
+const (
+	loginMaxFailures       = 5
+	loginLockoutWindow     = 5 * time.Minute
+	loginAttemptTTL        = 15 * time.Minute
+	loginLimiterMaxEntries = 10_000
+	// loginDummyPassword fills dummyPasswordHash and is not a credential.
+	loginDummyPassword = "trust login timing equalization dummy"
+	// loginUnidentifiedUserID is user_events.user_id when the submitted email is empty.
+	loginUnidentifiedUserID = "(unknown)"
+)
+
+// loginFailureReason is the reason in an auth.login_failed detail.
+type loginFailureReason string
+
+const (
+	loginReasonBadPassword  loginFailureReason = "bad_password"
+	loginReasonUnknownEmail loginFailureReason = "unknown_email"
+	loginReasonDisabled     loginFailureReason = "disabled"
+	loginReasonLocked       loginFailureReason = "locked"
+)
+
+// dummyPasswordHash is the fixed bcrypt hash verified for unknown emails at init.
+var dummyPasswordHash = mustDummyPasswordHash()
+
+func mustDummyPasswordHash() string {
+	hash, err := password.Hash(loginDummyPassword)
+	if err != nil {
+		panic(fmt.Sprintf("users: hash login dummy password: %v", err))
+	}
+	return hash
+}
+
+// loginAttempt is one normalized email's consecutive-failure state.
+type loginAttempt struct {
+	failures    int
+	lastFailure time.Time
+	lockedUntil time.Time
+}
+
+// expired reports whether an elapsed lock or idle counter may be discarded.
+func (e *loginAttempt) expired(now time.Time) bool {
+	if !e.lockedUntil.IsZero() {
+		return !now.Before(e.lockedUntil)
+	}
+	return now.Sub(e.lastFailure) >= loginAttemptTTL
+}
+
+// loginLimiter is a per-process, in-memory failed-login throttle keyed by
+// normalized email; replicas and process restarts do not share it.
+type loginLimiter struct {
+	mu         sync.Mutex
+	attempts   map[string]*loginAttempt
+	now        func() time.Time // injectable clock for tests
+	maxEntries int
+}
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{
+		attempts:   make(map[string]*loginAttempt),
+		now:        time.Now,
+		maxEntries: loginLimiterMaxEntries,
+	}
+}
+
+// retryAfter reports how long email stays locked and lazily drops expired state.
+func (l *loginLimiter) retryAfter(email string) (time.Duration, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.attempts[email]
+	if !ok {
+		return 0, false
+	}
+	now := l.now()
+	if now.Before(entry.lockedUntil) {
+		return entry.lockedUntil.Sub(now), true
+	}
+	if entry.expired(now) {
+		delete(l.attempts, email)
+	}
+	return 0, false
+}
+
+// recordFailure counts one failed login and starts a lock at the threshold.
+func (l *loginLimiter) recordFailure(email string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	entry := l.attempts[email]
+	if entry != nil && entry.expired(now) {
+		delete(l.attempts, email)
+		entry = nil
+	}
+	if entry == nil {
+		l.makeRoomLocked(now)
+		entry = &loginAttempt{}
+		l.attempts[email] = entry
+	}
+	entry.failures++
+	entry.lastFailure = now
+	if entry.failures >= loginMaxFailures {
+		entry.lockedUntil = now.Add(loginLockoutWindow)
+	}
+}
+
+// reset clears an email's state after a successful login.
+func (l *loginLimiter) reset(email string) {
+	l.mu.Lock()
+	delete(l.attempts, email)
+	l.mu.Unlock()
+}
+
+// makeRoomLocked sweeps expired entries, then evicts the least recently failed key.
+func (l *loginLimiter) makeRoomLocked(now time.Time) {
+	if len(l.attempts) < l.maxEntries {
+		return
+	}
+	for key, entry := range l.attempts {
+		if entry.expired(now) {
+			delete(l.attempts, key)
+		}
+	}
+	if len(l.attempts) < l.maxEntries {
+		return
+	}
+	oldestKey := ""
+	var oldest time.Time
+	for key, entry := range l.attempts {
+		if oldestKey == "" || entry.lastFailure.Before(oldest) {
+			oldestKey, oldest = key, entry.lastFailure
+		}
+	}
+	if oldestKey != "" {
+		delete(l.attempts, oldestKey)
+	}
+}
+
 // Auth owns Bearer login, token resolution, and the live role tree.
 type Auth struct {
-	store    *Store
-	signer   *httpauth.DevSigner
-	roles    atomic.Pointer[httpauth.RoleSet]
-	degraded atomic.Bool // a failed reload denies capability authority until a reload succeeds
-	reloadMu sync.Mutex  // serializes ReloadRoles so an older snapshot cannot win
+	store        *Store
+	signer       *httpauth.DevSigner
+	loginLimiter *loginLimiter
+	roles        atomic.Pointer[httpauth.RoleSet]
+	degraded     atomic.Bool // a failed reload denies capability authority until a reload succeeds
+	reloadMu     sync.Mutex  // serializes ReloadRoles so an older snapshot cannot win
 }
 
 var _ httpauth.RoleAuthority = (*Auth)(nil)
@@ -38,6 +178,18 @@ type LoginResult struct {
 	ExpiresAt time.Time
 	User      User
 }
+
+// LoginLockedError reports a temporarily locked email and wraps ErrTooManyAttempts.
+type LoginLockedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *LoginLockedError) Error() string {
+	return fmt.Sprintf("%s: retry after %s", ErrTooManyAttempts, e.RetryAfter.Round(time.Second))
+}
+
+// Unwrap lets errors.Is(err, ErrTooManyAttempts) match a locked login.
+func (e *LoginLockedError) Unwrap() error { return ErrTooManyAttempts }
 
 // NewAuth builds the Bearer auth layer and loads the live role tree from store.
 func NewAuth(ctx context.Context, store *Store, cfg AuthConfig) (*Auth, error) {
@@ -59,7 +211,7 @@ func NewAuth(ctx context.Context, store *Store, cfg AuthConfig) (*Auth, error) {
 	if err != nil {
 		return nil, fmt.Errorf("users: create auth signer: %w", err)
 	}
-	auth := &Auth{store: store, signer: signer}
+	auth := &Auth{store: store, signer: signer, loginLimiter: newLoginLimiter()}
 	if err := auth.ReloadRoles(ctx); err != nil {
 		return nil, err
 	}
@@ -103,29 +255,73 @@ func roleSetFromRoles(roles []Role) (*httpauth.RoleSet, error) {
 	return set, nil
 }
 
-// Login verifies the email and password and mints a Bearer token for an active
-// user. Unknown emails, wrong passwords, and disabled accounts share
-// ErrInvalidCredentials so login does not reveal account state.
+// Login verifies the email and password and mints a Bearer token for an active user.
 func (a *Auth) Login(ctx context.Context, email, rawPassword string) (LoginResult, error) {
-	// trust's password.Hash enforces bcrypt's 72-byte input limit when storing a
-	// password, but password.Verify delegates to bcrypt's comparator, which
-	// silently truncates longer candidates. Reject them before verification.
-	if len(rawPassword) > 72 {
-		return LoginResult{}, ErrInvalidCredentials
-	}
-	user, err := a.store.GetUserByEmail(ctx, email)
-	if errors.Is(err, ErrUserNotFound) {
-		return LoginResult{}, ErrInvalidCredentials
-	}
-	if err != nil {
+	normalized := normalizeEmail(email)
+	user, err := a.store.GetUserByEmail(ctx, normalized)
+	if err != nil && !errors.Is(err, ErrUserNotFound) {
 		return LoginResult{}, err
 	}
-	if err := password.Verify(user.PasswordHash, rawPassword); err != nil {
+	known := err == nil
+	// A locked email is refused before bcrypt, audited as "locked", and does not extend the lock.
+	if retryAfter, locked := a.loginLimiter.retryAfter(normalized); locked {
+		a.auditLoginFailure(ctx, normalized, user, loginReasonLocked)
+		return LoginResult{}, &LoginLockedError{RetryAfter: retryAfter}
+	}
+	if !known {
+		// Unknown emails are counted too, so lockout does not enumerate accounts.
+		equalizeLoginTiming(rawPassword)
+		a.failLogin(ctx, normalized, User{}, loginReasonUnknownEmail)
+		return LoginResult{}, ErrInvalidCredentials
+	}
+	if reason := verifyLoginPassword(user, rawPassword); reason != "" {
+		a.failLogin(ctx, normalized, user, reason)
 		return LoginResult{}, ErrInvalidCredentials
 	}
 	if Status(user.Status) != StatusActive {
+		a.failLogin(ctx, normalized, user, loginReasonDisabled)
 		return LoginResult{}, ErrInvalidCredentials
 	}
+	return a.issueLogin(ctx, normalized, user)
+}
+
+// failLogin counts one failed attempt for the limiter and audits it.
+func (a *Auth) failLogin(ctx context.Context, normalized string, user User, reason loginFailureReason) {
+	a.loginLimiter.recordFailure(normalized)
+	a.auditLoginFailure(ctx, normalized, user, reason)
+}
+
+// auditLoginFailure writes the auth.login_failed row and its reason-only detail.
+func (a *Auth) auditLoginFailure(ctx context.Context, normalized string, user User, reason loginFailureReason) {
+	// user_events.user_id has no FK; unknown emails are recorded under the normalized email.
+	userID, actor := normalized, normalized
+	if user.ID != "" {
+		userID, actor = user.ID, user.ID
+	}
+	if userID == "" {
+		userID, actor = loginUnidentifiedUserID, ""
+	}
+	a.auditLogin(ctx, EventLoginFailed, actor, userID, map[string]any{"reason": string(reason)})
+}
+
+// auditLogin appends one login event; failures only warn so they never change the login outcome.
+func (a *Auth) auditLogin(ctx context.Context, kind EventKind, actor, userID string, detail map[string]any) {
+	raw, err := encodeDetail(detail)
+	if err != nil {
+		slog.Warn("auth: encode login audit detail", "kind", kind, "error", err)
+		return
+	}
+	_, err = a.store.AppendEvent(ctx, AppendEventParams{
+		UserID: userID, Kind: kind, Actor: actor, Detail: raw,
+	})
+	if err != nil {
+		slog.Warn("auth: append login audit event", "kind", kind, "error", err)
+	}
+}
+
+// issueLogin clears the failure counter, mints and verifies a token, then audits success.
+func (a *Auth) issueLogin(ctx context.Context, normalized string, user User) (LoginResult, error) {
+	a.loginLimiter.reset(normalized)
 	token, err := a.signer.Mint(user.ID, user.Email, true, int64(user.AuthVersion))
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("users: mint bearer token: %w", err)
@@ -134,7 +330,34 @@ func (a *Auth) Login(ctx context.Context, email, rawPassword string) (LoginResul
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("users: verify minted token: %w", err)
 	}
+	a.auditLogin(ctx, EventLoginSucceeded, user.ID, user.ID, map[string]any{"email": user.Email})
 	return LoginResult{Token: token, ExpiresAt: identity.ExpiresAt.UTC(), User: user}, nil
+}
+
+// verifyLoginPassword returns a failure reason, or "" when the password matches.
+// Candidates over bcrypt's 72-byte limit are rejected before password.Verify.
+func verifyLoginPassword(user User, rawPassword string) loginFailureReason {
+	if len(rawPassword) > 72 {
+		return loginReasonBadPassword
+	}
+	if user.PasswordHash == "" {
+		// A hashless account still pays dummy bcrypt work.
+		_ = password.Verify(dummyPasswordHash, rawPassword)
+		return loginReasonBadPassword
+	}
+	if err := password.Verify(user.PasswordHash, rawPassword); err != nil {
+		return loginReasonBadPassword
+	}
+	return ""
+}
+
+// equalizeLoginTiming spends dummy bcrypt work so unknown emails are not faster.
+func equalizeLoginTiming(rawPassword string) {
+	// Over-length candidates are rejected before bcrypt on both paths.
+	if len(rawPassword) > 72 {
+		return
+	}
+	_ = password.Verify(dummyPasswordHash, rawPassword)
 }
 
 // Resolve maps a verified token identity to the current user. A stale
