@@ -11,7 +11,7 @@ human/HSM (or on-chain) key with an **operational hop** (`root â†’ operational â
 ## Constraints
 
 - The DB stays the mutable registry; the role admin tree stays the management authority (`CanManage`).
-- Fail closed; transactional authorization (locked-row re-checks) and the red-team suite must not regress.
+- Fail closed; transactional authorization (locked-row re-checks) and the adversarial test suite must not regress.
 - A leaf's capabilities never exceed the subject's live role capabilities (`VerifyAuthority`).
 
 ## Work
