@@ -212,6 +212,26 @@ func (rs *RoleSet) IsAncestor(ancestor, role string) bool {
 	return false
 }
 
+// CanManage reports whether callerRole holds the OpenZeppelin-style admin-tree
+// authority over targetRole: a role is managed by its admin role or any
+// ancestor of that admin. The root role manages every role; a non-root holder
+// never manages its own role. An unknown caller, empty target, or target that
+// is the root (caller not root) returns false. The root caller is allowed for
+// any non-empty target so callers can answer not-found instead of forbidden.
+func (rs *RoleSet) CanManage(callerRole, targetRole string) bool {
+	if rs == nil || callerRole == "" || targetRole == "" || !rs.Has(callerRole) {
+		return false
+	}
+	if callerRole == rs.root {
+		return true
+	}
+	if targetRole == rs.root {
+		return false
+	}
+	admin := rs.Admin(targetRole)
+	return admin != "" && rs.IsAncestor(callerRole, admin)
+}
+
 // RequireCapabilities wraps an http.Handler and requires the actor's roles to satisfy required.
 func RequireCapabilities[A any](rolesFn func(A) []string, roles *RoleSet, required []string, opts ...Option) func(http.Handler) http.Handler {
 	cfg := authConfig{onError: defaultErrorHandler}

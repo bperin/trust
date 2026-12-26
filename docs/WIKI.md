@@ -67,6 +67,15 @@ Stateless, embeddable: `Store` interface (consumer supplies persistence: `ListRo
 4. `httpauth.DevSigner` / KMS signer → signed authorities; store grants in the consumer's DB; mount `httpauthadmin`.
 5. For agent delegation: `delegation.Derive`, then `verification.Engine.Verify`.
 
+## 9. Code-derived architecture diagram
+
+Generated from the compiler's package graph (`go list -json ./...`) by `scripts/arch-diagram.py`
+(`make diagrams`) — not hand-drawn: it changes when packages or imports change.
+
+![Package dependency graph](diagrams/packages.svg)
+
+Package counts per area: [`diagrams/summary.md`](diagrams/summary.md).
+
 ## Where to look
 
 - Decisions: [`docs/adr/0001-ownership-boundary.md`](adr/0001-ownership-boundary.md), [`docs/adr/0002-agent-access-control.md`](adr/0002-agent-access-control.md).
