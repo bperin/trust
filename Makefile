@@ -90,3 +90,13 @@ check-skills:
 	  fi; \
 	  echo "found $$skill"; \
 	done
+
+GOMARKDOC ?= gomarkdoc
+API_PKGS := auth/users auth/httpauth authority delegation verification signature attestation commitment merkle
+
+docs-api:
+	@mkdir -p docs/api
+	@for pkg in $(API_PKGS); do \
+		$(GOMARKDOC) --output docs/api/$$(echo $$pkg | tr '/' '-').md github.com/bperin/trust/$$pkg || exit 1; \
+	done
+	@echo "generated docs/api/*.md"

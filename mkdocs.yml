@@ -34,6 +34,16 @@ nav:
   - Security model: WIKI.md
   - Architecture: ARCHITECTURE.md
   - Architecture graph (codebase-memory): architecture-graph.md
+  - API reference:
+      - auth/users: api/auth-users.md
+      - auth/httpauth: api/auth-httpauth.md
+      - authority: api/authority.md
+      - delegation: api/delegation.md
+      - verification: api/verification.md
+      - signature: api/signature.md
+      - attestation: api/attestation.md
+      - commitment: api/commitment.md
+      - merkle: api/merkle.md
   - Decisions:
       - ADR-0001 Ownership boundary: adr/0001-ownership-boundary.md
       - ADR-0002 Agent access control: adr/0002-agent-access-control.md
