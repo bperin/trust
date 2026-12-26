@@ -67,14 +67,19 @@ Stateless, embeddable: `Store` interface (consumer supplies persistence: `ListRo
 4. `httpauth.DevSigner` / KMS signer → signed authorities; store grants in the consumer's DB; mount `httpauthadmin`.
 5. For agent delegation: `delegation.Derive`, then `verification.Engine.Verify`.
 
-## 9. Code-derived architecture diagram
+## 9. Architecture graph (codebase-memory)
 
-Generated from the compiler's package graph (`go list -json ./...`) by `scripts/arch-diagram.py`
-(`make diagrams`) — not hand-drawn: it changes when packages or imports change.
+The architecture view is read from the indexed code graph maintained by
+[codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), not hand-drawn:
 
-![Package dependency graph](diagrams/packages.svg)
+```
+codebase-memory-mcp cli index_repository --repo-path . --name trust --mode moderate --persistence true
+codebase-memory-mcp cli get_architecture --project trust --aspects all
+```
 
-Package counts per area: [`diagrams/summary.md`](diagrams/summary.md).
+It derives layers, clusters, hotspots, routes and system structure from the CALLS/IMPORTS graph.
+Snapshot: [`architecture-graph.md`](architecture-graph.md). CBM Lens serves the interactive
+architecture map: `codebase-memory-mcp daemon start --open --port=9749` → `?project=trust`.
 
 ## Where to look
 
