@@ -1,0 +1,16 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    queries: "auth/users/queries.sql"
+    schema: "auth/users/migrations"
+    gen:
+      go:
+        package: "users"
+        out: "auth/users"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        output_querier_file_name: "querier.gen.go"
+        omit_unused_structs: true
+        overrides:
+          - db_type: "timestamptz"
+            go_type: "time.Time"
