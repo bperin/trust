@@ -77,14 +77,10 @@ type authHandlers struct {
 	api  huma.API
 }
 
-// Mount installs the Bearer capability middleware and the /api/auth,
-// /api/roles, and /api/users operations on api. It must run before any
-// operation is registered because Huma captures the middleware chain at
-// registration time. Scope checks use the RoleSet snapshot built by NewAuth,
-// so role mutations take effect after the process restarts.
+// Mount installs the Bearer middleware and auth, roles, and users API; call it before registering operations.
 func (a *Auth) Mount(api huma.API) {
 	api.UseMiddleware(httpauth.NewHumaMiddleware[User](
-		api, SchemeName, a.signer, a, rolesFn, a.roles,
+		api, SchemeName, a.signer, a, rolesFn, a,
 	))
 	h := &authHandlers{auth: a, api: api}
 	h.register(api)

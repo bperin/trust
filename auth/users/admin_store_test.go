@@ -155,3 +155,37 @@ func TestAuthAdminHandlerServesEmbeddedRolesAPI(t *testing.T) {
 	_, err = fx.env.store.GetRole(t.Context(), "quality")
 	wantErrorIs(t, "deleted role lookup", err, ErrRoleNotFound)
 }
+
+// TestAdminHandlerRoleEditsReloadLiveTree checks that writes through the
+// embedded admin handler update the Auth serving the Huma API immediately.
+func TestAdminHandlerRoleEditsReloadLiveTree(t *testing.T) {
+	fx := openRBACFixture(t)
+	server := httptest.NewServer(fx.auth.AdminHandler(testAdminCatalog()))
+	t.Cleanup(server.Close)
+
+	editRes := doAuthRequest(t, http.MethodPut, server.URL+"/api/roles", "",
+		`{"Name":"viewer","Admin":"admin","Capabilities":[]}`)
+	wantHTTPStatus(t, "embedded PUT viewer", editRes, http.StatusOK)
+	if got := fx.request(t, http.MethodGet, "/api/series", fx.viewerToken, "").Status; got != http.StatusForbidden {
+		t.Errorf("viewer GET /api/series after embedded role edit status = %d, want 403", got)
+	}
+
+	restoreRes := doAuthRequest(t, http.MethodPut, server.URL+"/api/roles", "",
+		`{"Name":"viewer","Admin":"admin","Capabilities":["series:read"]}`)
+	wantHTTPStatus(t, "embedded PUT viewer restore", restoreRes, http.StatusOK)
+	if got := fx.request(t, http.MethodGet, "/api/series", fx.viewerToken, "").Status; got != http.StatusOK {
+		t.Errorf("viewer GET /api/series after embedded restore status = %d, want 200", got)
+	}
+
+	createRes := doAuthRequest(t, http.MethodPut, server.URL+"/api/roles", "",
+		`{"Name":"quality","Admin":"admin","Capabilities":["users:read"]}`)
+	wantHTTPStatus(t, "embedded PUT quality", createRes, http.StatusOK)
+	if !fx.auth.AllowsRoles([]string{"quality"}, string(ScopeUsersRead)) {
+		t.Error("quality role missing from live tree after embedded PUT")
+	}
+	delRes := doAuthRequest(t, http.MethodDelete, server.URL+"/api/roles/quality", "", "")
+	wantHTTPStatus(t, "embedded DELETE quality", delRes, http.StatusNoContent)
+	if fx.auth.Capabilities("quality") != nil {
+		t.Errorf("quality role still live after embedded DELETE: %v", fx.auth.Capabilities("quality"))
+	}
+}

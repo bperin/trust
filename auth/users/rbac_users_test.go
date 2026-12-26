@@ -110,7 +110,7 @@ func TestAdminUserLifecycle(t *testing.T) {
 	fx.expectLoginStatus(t, created.Email, "nina-secret", http.StatusUnauthorized)
 	rotatedToken := fx.loginToken(t, created.Email, rotatedPassword)
 
-	// The new auditor role reads users through the RoleSet snapshot.
+	// The new auditor role reads users through the live role tree.
 	fx.mustRequest(t, http.MethodGet, "/api/users", rotatedToken, "", http.StatusOK)
 
 	disabled := string(StatusDisabled)

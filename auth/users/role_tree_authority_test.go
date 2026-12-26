@@ -66,7 +66,7 @@ func TestCanManageMatrix(t *testing.T) {
 		}
 	}
 	if (&Auth{}).CanManage("admin", "admin") {
-		t.Error("CanManage on an auth without a role snapshot = true, want false")
+		t.Error("CanManage on an auth with no loaded role tree = true, want false")
 	}
 }
 
@@ -78,26 +78,19 @@ func TestRoleTreeDelegation(t *testing.T) {
 	fx := openRBACFixture(t)
 	fx.mustRequest(t, http.MethodPut, "/api/roles/team-lead", fx.adminToken,
 		mustJSON(t, UpsertRoleRequest{Admin: "admin", Capabilities: []string{"series:read", "users:read"}}), http.StatusOK)
+	fx.mustRequest(t, http.MethodPut, "/api/roles/viewer", fx.adminToken,
+		mustJSON(t, UpsertRoleRequest{Admin: "team-lead", Capabilities: []string{"series:read"}}), http.StatusOK)
 
-	_, first := attackRestartAuth(t, fx.env)
-	adminToken := loginAttackToken(t, first.URL, fx.admin.Email, authTestPassword)
-	reparent := doAuthRequest(t, http.MethodPut, first.URL+"/api/roles/viewer", adminToken,
-		mustJSON(t, UpsertRoleRequest{Admin: "team-lead", Capabilities: []string{"series:read"}}))
-	if reparent.Status != http.StatusOK {
-		t.Fatalf("admin re-parent viewer status = %d, want 200: %s", reparent.Status, reparent.Body)
-	}
-
-	_, second := attackRestartAuth(t, fx.env)
-	created := doAuthRequest(t, http.MethodPost, second.URL+"/api/users", adminToken,
+	created := fx.request(t, http.MethodPost, "/api/users", fx.adminToken,
 		mustJSON(t, CreateUserRequest{Email: "lead@example.test", Password: "lead-secret", Role: "team-lead"}))
 	if created.Status != http.StatusCreated {
 		t.Fatalf("admin create team-lead user status = %d, want 201: %s", created.Status, created.Body)
 	}
 	lead := decodeUserResponse(t, created)
-	leadToken := loginAttackToken(t, second.URL, "lead@example.test", "lead-secret")
+	leadToken := fx.loginToken(t, "lead@example.test", "lead-secret")
 
-	assertTeamLeadManagesViewer(t, second.URL, leadToken, fx.viewer.ID)
-	assertTeamLeadCannotEscapeTree(t, second.URL, leadToken, lead, fx.admin.ID, fx.viewer.ID)
+	assertTeamLeadManagesViewer(t, fx.server.URL, leadToken, fx.viewer.ID)
+	assertTeamLeadCannotEscapeTree(t, fx.server.URL, leadToken, lead, fx.admin.ID, fx.viewer.ID)
 }
 
 func assertTeamLeadManagesViewer(t *testing.T, baseURL, token, viewerID string) {

@@ -25,10 +25,9 @@ const ScopeUsersRead CapabilityScope = "users:read"
 // The users and roles admin API returns wrapped payloads: GET /api/roles
 // answers {"roles": [...]}, PUT /api/roles/{name} answers {"role": {...}},
 // GET /api/users answers {"users": [...]}, and POST/GET/PATCH on /api/users
-// answer {"user": {...}}. DELETE returns 204 No Content. Role changes persist
-// immediately, but Huma's Bearer middleware enforces the startup RoleSet
-// snapshot built by NewAuth, and CanManage decides mutations over that same
-// snapshot, so new or edited roles take effect after restart.
+// answer {"user": {...}}. DELETE returns 204 No Content. Successful role writes
+// reload the live role tree before returning; a reload failure leaves the write
+// committed, so the API logs it and answers 500.
 
 // RoleView is the public role shape returned by the roles admin endpoints.
 type RoleView struct {
@@ -282,6 +281,9 @@ func (h *rbacHandlers) upsertRole(ctx context.Context, in *upsertRoleInput) (*up
 	if err != nil {
 		return nil, rbacError(err)
 	}
+	if err := h.reloadRoles(ctx); err != nil {
+		return nil, err
+	}
 	return &upsertRoleOutput{Body: RoleResponse{Role: roleViewOf(saved)}}, nil
 }
 
@@ -300,7 +302,19 @@ func (h *rbacHandlers) deleteRole(ctx context.Context, in *deleteRoleInput) (*de
 	if err := h.auth.store.DeleteRole(ctx, name); err != nil {
 		return nil, rbacError(err)
 	}
+	if err := h.reloadRoles(ctx); err != nil {
+		return nil, err
+	}
 	return &deleteRoleOutput{}, nil
+}
+
+// reloadRoles activates a committed role write and surfaces a reload failure.
+func (h *rbacHandlers) reloadRoles(ctx context.Context) error {
+	if err := h.auth.ReloadRoles(ctx); err != nil {
+		slog.Error("users: role change committed but live reload failed", "error", err)
+		return huma.Error500InternalServerError("role change committed but live role reload failed")
+	}
+	return nil
 }
 
 func (h *rbacHandlers) listUsers(ctx context.Context, _ *listUsersInput) (*listUsersOutput, error) {

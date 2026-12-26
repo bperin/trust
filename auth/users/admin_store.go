@@ -2,16 +2,17 @@ package users
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/bperin/trust/auth/httpauth"
 	"github.com/bperin/trust/auth/httpauthadmin"
 )
 
-// AdminRoleStore adapts Store to trust's httpauthadmin.Store interface,
-// converting domain roles to and from httpauth.Role.
+// AdminRoleStore adapts Store to httpauthadmin.Store and reloads an owning Auth after writes.
 type AdminRoleStore struct {
-	store *Store
+	store  *Store
+	reload func(context.Context) error
 }
 
 var _ httpauthadmin.Store = (*AdminRoleStore)(nil)
@@ -36,15 +37,31 @@ func (s *AdminRoleStore) ListRoles(ctx context.Context) ([]httpauth.Role, error)
 
 // UpsertRole saves role through the domain role-tree validation.
 func (s *AdminRoleStore) UpsertRole(ctx context.Context, role httpauth.Role) error {
-	_, err := s.store.UpsertRole(ctx, Role{
+	if _, err := s.store.UpsertRole(ctx, Role{
 		Name: role.Name, Admin: role.Admin, Capabilities: role.Capabilities,
-	})
-	return err
+	}); err != nil {
+		return err
+	}
+	return s.reloadAfterWrite(ctx)
 }
 
 // DeleteRole removes the named role when no user or child role references it.
 func (s *AdminRoleStore) DeleteRole(ctx context.Context, name string) error {
-	return s.store.DeleteRole(ctx, name)
+	if err := s.store.DeleteRole(ctx, name); err != nil {
+		return err
+	}
+	return s.reloadAfterWrite(ctx)
+}
+
+func (s *AdminRoleStore) reloadAfterWrite(ctx context.Context) error {
+	if s.reload == nil {
+		return nil
+	}
+	if err := s.reload(ctx); err != nil {
+		slog.Error("users: role change committed but live reload failed", "error", err)
+		return err
+	}
+	return nil
 }
 
 func httpauthRoleOf(role Role) httpauth.Role {
@@ -57,5 +74,5 @@ func httpauthRoleOf(role Role) httpauth.Role {
 // Next.js dashboard is the real UI. It is exposed for callers that supply their
 // own gate.
 func (a *Auth) AdminHandler(catalog httpauth.CapabilityCatalog) http.Handler {
-	return httpauthadmin.NewAdminHandler(NewAdminRoleStore(a.store), catalog)
+	return httpauthadmin.NewAdminHandler(&AdminRoleStore{store: a.store, reload: a.ReloadRoles}, catalog)
 }

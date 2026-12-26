@@ -149,7 +149,7 @@ func assertBootIdempotent(t *testing.T, env *testEnv, adminID string, authVersio
 // and its tokens stop working.
 func TestAutoSignAwayOnCreatingSecondRoot(t *testing.T) {
 	env, boot := armedBootstrapEnv(t)
-	_, server := attackRestartAuth(t, env)
+	_, server := attackAuthServer(t, env)
 	bootToken := loginAttackToken(t, server.URL, bootTestEmail, bootTestPassword)
 	created := doAuthRequest(t, http.MethodPost, server.URL+"/api/users", bootToken,
 		mustJSON(t, CreateUserRequest{Email: "root2@example.test", Password: "root2-secret", Role: "admin"}))
@@ -173,7 +173,7 @@ func TestAutoSignAwayOnRootPromotion(t *testing.T) {
 	promoted := mustCreateUser(t, env.store, CreateUserParams{
 		Email: "promote-me@example.test", PasswordHash: mustHashPassword(t, authTestPassword), Role: "viewer",
 	})
-	_, server := attackRestartAuth(t, env)
+	_, server := attackAuthServer(t, env)
 	bootToken := loginAttackToken(t, server.URL, bootTestEmail, bootTestPassword)
 	res := doAuthRequest(t, http.MethodPatch, server.URL+"/api/users/"+promoted.ID, bootToken, `{"role":"admin"}`)
 	if res.Status != http.StatusOK {
@@ -191,7 +191,7 @@ func TestAutoSignAwayOnRootPromotion(t *testing.T) {
 func TestAutoSignAwayOnActivatingDisabledRoot(t *testing.T) {
 	env, boot := armedBootstrapEnv(t)
 	insertRawRootUser(t, env, "u-disabled-root", "disabled-root@example.test", string(StatusDisabled))
-	_, server := attackRestartAuth(t, env)
+	_, server := attackAuthServer(t, env)
 	bootToken := loginAttackToken(t, server.URL, bootTestEmail, bootTestPassword)
 	res := doAuthRequest(t, http.MethodPatch, server.URL+"/api/users/u-disabled-root", bootToken, `{"status":"active"}`)
 	if res.Status != http.StatusOK {
@@ -266,7 +266,7 @@ func assertBootstrapThirdSpecNoop(t *testing.T, env *testEnv, usersBefore int) {
 // to active gets 409 and the account stays disabled with its flag intact.
 func TestBootstrapAdminCannotBeReactivatedViaAPI(t *testing.T) {
 	env, boot := armedBootstrapEnv(t)
-	_, server := attackRestartAuth(t, env)
+	_, server := attackAuthServer(t, env)
 	bootToken := loginAttackToken(t, server.URL, bootTestEmail, bootTestPassword)
 	created := doAuthRequest(t, http.MethodPost, server.URL+"/api/users", bootToken,
 		mustJSON(t, CreateUserRequest{Email: "root2@example.test", Password: "root2-secret", Role: "admin"}))

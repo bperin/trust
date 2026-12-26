@@ -1,6 +1,7 @@
 package users
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -250,5 +251,39 @@ func TestNewAuthAppliesDefaults(t *testing.T) {
 				t.Errorf("token remaining TTL = %v, want about %v", remaining, tc.wantTTL)
 			}
 		})
+	}
+}
+
+// TestReloadRolesFailureKeepsPreviousTree checks that a failed store read or
+// role-tree rebuild leaves the previously loaded tree active.
+func TestReloadRolesFailureKeepsPreviousTree(t *testing.T) {
+	env := openTestEnv(t)
+	auth, err := NewAuth(t.Context(), env.store, testAuthConfig())
+	if err != nil {
+		t.Fatalf("NewAuth: %v", err)
+	}
+	mustUpsertRole(t, env.store, "viewer", "admin", []string{"series:read"})
+	if err := auth.ReloadRoles(t.Context()); err != nil {
+		t.Fatalf("ReloadRoles: %v", err)
+	}
+	want := []string{"series:read"}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := auth.ReloadRoles(canceled); err == nil {
+		t.Fatal("ReloadRoles with canceled context = nil, want error")
+	}
+	if got := auth.Capabilities("viewer"); !slices.Equal(got, want) {
+		t.Errorf("Capabilities(viewer) after failed list = %v, want %v", got, want)
+	}
+
+	if _, err := env.pool.Exec(t.Context(), `INSERT INTO roles (name, admin) VALUES ('orphan', 'ghost')`); err != nil {
+		t.Fatalf("insert orphan role: %v", err)
+	}
+	if err := auth.ReloadRoles(t.Context()); !errors.Is(err, httpauth.ErrUnknownRoleAdmin) {
+		t.Errorf("ReloadRoles with broken tree error = %v, want %v", err, httpauth.ErrUnknownRoleAdmin)
+	}
+	if got := auth.Capabilities("viewer"); !slices.Equal(got, want) {
+		t.Errorf("Capabilities(viewer) after failed rebuild = %v, want %v", got, want)
 	}
 }
