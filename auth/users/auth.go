@@ -166,6 +166,144 @@ func (l *loginLimiter) makeRoomLocked(now time.Time) {
 	}
 }
 
+// Login limiter policy: five failures lock an email for five minutes; idle
+// counters expire after 15 minutes and the attempt map is capped at 10k keys.
+const (
+	loginMaxFailures       = 5
+	loginLockoutWindow     = 5 * time.Minute
+	loginAttemptTTL        = 15 * time.Minute
+	loginLimiterMaxEntries = 10_000
+	// loginDummyPassword fills dummyPasswordHash and is not a credential.
+	loginDummyPassword = "trust login timing equalization dummy"
+	// loginUnidentifiedUserID is user_events.user_id when the submitted email is empty.
+	loginUnidentifiedUserID = "(unknown)"
+)
+
+// loginFailureReason is the reason in an auth.login_failed detail.
+type loginFailureReason string
+
+const (
+	loginReasonBadPassword  loginFailureReason = "bad_password"
+	loginReasonUnknownEmail loginFailureReason = "unknown_email"
+	loginReasonDisabled     loginFailureReason = "disabled"
+	loginReasonLocked       loginFailureReason = "locked"
+)
+
+// dummyPasswordHash is the fixed bcrypt hash verified for unknown emails at init.
+var dummyPasswordHash = mustDummyPasswordHash()
+
+func mustDummyPasswordHash() string {
+	hash, err := password.Hash(loginDummyPassword)
+	if err != nil {
+		panic(fmt.Sprintf("users: hash login dummy password: %v", err))
+	}
+	return hash
+}
+
+// loginAttempt is one normalized email's consecutive-failure state.
+type loginAttempt struct {
+	failures    int
+	lastFailure time.Time
+	lockedUntil time.Time
+}
+
+// expired reports whether an elapsed lock or idle counter may be discarded.
+func (e *loginAttempt) expired(now time.Time) bool {
+	if !e.lockedUntil.IsZero() {
+		return !now.Before(e.lockedUntil)
+	}
+	return now.Sub(e.lastFailure) >= loginAttemptTTL
+}
+
+// loginLimiter is a per-process, in-memory failed-login throttle keyed by
+// normalized email; replicas and process restarts do not share it.
+type loginLimiter struct {
+	mu         sync.Mutex
+	attempts   map[string]*loginAttempt
+	now        func() time.Time // injectable clock for tests
+	maxEntries int
+}
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{
+		attempts:   make(map[string]*loginAttempt),
+		now:        time.Now,
+		maxEntries: loginLimiterMaxEntries,
+	}
+}
+
+// retryAfter reports how long email stays locked and lazily drops expired state.
+func (l *loginLimiter) retryAfter(email string) (time.Duration, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	entry, ok := l.attempts[email]
+	if !ok {
+		return 0, false
+	}
+	now := l.now()
+	if now.Before(entry.lockedUntil) {
+		return entry.lockedUntil.Sub(now), true
+	}
+	if entry.expired(now) {
+		delete(l.attempts, email)
+	}
+	return 0, false
+}
+
+// recordFailure counts one failed login and starts a lock at the threshold.
+func (l *loginLimiter) recordFailure(email string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	entry := l.attempts[email]
+	if entry != nil && entry.expired(now) {
+		delete(l.attempts, email)
+		entry = nil
+	}
+	if entry == nil {
+		l.makeRoomLocked(now)
+		entry = &loginAttempt{}
+		l.attempts[email] = entry
+	}
+	entry.failures++
+	entry.lastFailure = now
+	if entry.failures >= loginMaxFailures {
+		entry.lockedUntil = now.Add(loginLockoutWindow)
+	}
+}
+
+// reset clears an email's state after a successful login.
+func (l *loginLimiter) reset(email string) {
+	l.mu.Lock()
+	delete(l.attempts, email)
+	l.mu.Unlock()
+}
+
+// makeRoomLocked sweeps expired entries, then evicts the least recently failed key.
+func (l *loginLimiter) makeRoomLocked(now time.Time) {
+	if len(l.attempts) < l.maxEntries {
+		return
+	}
+	for key, entry := range l.attempts {
+		if entry.expired(now) {
+			delete(l.attempts, key)
+		}
+	}
+	if len(l.attempts) < l.maxEntries {
+		return
+	}
+	oldestKey := ""
+	var oldest time.Time
+	for key, entry := range l.attempts {
+		if oldestKey == "" || entry.lastFailure.Before(oldest) {
+			oldestKey, oldest = key, entry.lastFailure
+		}
+	}
+	if oldestKey != "" {
+		delete(l.attempts, oldestKey)
+	}
+}
+
 // Auth owns Bearer login, token resolution, and the live role tree.
 type Auth struct {
 	store           *Store
@@ -362,6 +500,32 @@ func (a *Auth) issueLogin(ctx context.Context, normalized string, user User) (Lo
 	}
 	a.auditLogin(ctx, EventLoginSucceeded, user.ID, user.ID, map[string]any{"email": user.Email})
 	return LoginResult{Token: token, ExpiresAt: identity.ExpiresAt.UTC(), User: user, Authority: chain}, nil
+}
+
+// verifyLoginPassword returns a failure reason, or "" when the password matches.
+// Candidates over bcrypt's 72-byte limit are rejected before password.Verify.
+func verifyLoginPassword(user User, rawPassword string) loginFailureReason {
+	if len(rawPassword) > 72 {
+		return loginReasonBadPassword
+	}
+	if user.PasswordHash == "" {
+		// A hashless account still pays dummy bcrypt work.
+		_ = password.Verify(dummyPasswordHash, rawPassword)
+		return loginReasonBadPassword
+	}
+	if err := password.Verify(user.PasswordHash, rawPassword); err != nil {
+		return loginReasonBadPassword
+	}
+	return ""
+}
+
+// equalizeLoginTiming spends dummy bcrypt work so unknown emails are not faster.
+func equalizeLoginTiming(rawPassword string) {
+	// Over-length candidates are rejected before bcrypt on both paths.
+	if len(rawPassword) > 72 {
+		return
+	}
+	_ = password.Verify(dummyPasswordHash, rawPassword)
 }
 
 // verifyLoginPassword returns a failure reason, or "" when the password matches.
